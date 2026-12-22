@@ -245,18 +245,19 @@ def register(mcp: FastMCP[Any], get_client: ClientProvider) -> None:
         Shows the block to the user and asks them to approve through the MCP client
         (elicitation); nothing changes unless they accept, and clients without elicitation
         support cannot remove blocks. Covers blocks from the last month to a year ahead.
-        For a repeating block, the answer says how many of its dates are still blocked,
-        because Deputy does not document whether one date or all of them go.
+        Removing any date of a repeating block removes all of its coming dates.
 
-        When NOT to use: to find the id (use deputy_get_my_unavailability), or to add a
-        block (use deputy_set_unavailability). Leave is cancelled in the Deputy app.
+        When NOT to use: to free one date of a repeating block (it cannot; tell the user),
+        to find the id (use deputy_get_my_unavailability), or to add a block (use
+        deputy_set_unavailability). Leave is cancelled in the Deputy app.
 
         Returns markdown (a confirmation, or why nothing was removed) or, with
-        response_format="json", the object ``{"unavailability_id", "removed", "reason",
-        "dates_left"}``.
+        response_format="json", the object ``{"unavailability_id", "repeating", "removed",
+        "reason", "dates_left"}``.
         """
         data: dict[str, Any] = {
             "unavailability_id": unavailability_id,
+            "repeating": False,
             "removed": False,
             "reason": None,
             "dates_left": None,
@@ -264,6 +265,7 @@ def register(mcp: FastMCP[Any], get_client: ClientProvider) -> None:
         try:
             client = get_client()
             block = await client.find_my_unavailability(unavailability_id)
+            data["repeating"] = block.repeats
             tz, tz_label = await resolve_client_timezone(client)
             decision = await confirm(
                 ctx,
@@ -422,14 +424,13 @@ def _remove_prompt(block: Unavailability, tz: tzinfo, tz_label: str) -> str:
     start = fmt_record_time(block.StartTime, block.StartTimeLocalized, tz)
     end = fmt_record_time(block.EndTime, block.EndTimeLocalized, tz)
     comment = f', "{block.Comment}"' if block.Comment else ""
-    question = (
-        f"Remove your unavailability #{block.Id} ({start} to {end}, "
-        f"{record_time_label([block], tz_label)}{comment})? You can then be given shifts at "
-        "that time."
-    )
-    if block.Type == 1:
-        question += " It repeats, and Deputy may remove its other dates too."
-    return question
+    details = f"#{block.Id} ({start} to {end}, {record_time_label([block], tz_label)}{comment})"
+    if block.repeats:
+        return (
+            f"Remove EVERY date of the repeating unavailability that includes {details}? "
+            "Deputy removes them together. You can then be given shifts at those times."
+        )
+    return f"Remove your unavailability {details}? You can then be given shifts at that time."
 
 
 def _md_not_removed(data: dict[str, Any]) -> str:
@@ -446,11 +447,13 @@ def _md_not_removed(data: dict[str, Any]) -> str:
 def _md_removed(data: dict[str, Any]) -> str:
     """Confirmation for a removed block, read back from Deputy."""
     text = f"**Unavailability {data['unavailability_id']} removed.**"
-    if data.get("dates_left"):
+    if data["dates_left"]:
         text += (
             f"\n\n{data['dates_left']} other date(s) of the same repeating block are still "
             "blocked in the coming year."
         )
+    elif data["repeating"]:
+        text += "\n\nIt was a repeating block: none of its coming dates is blocked any more."
     return text
 
 

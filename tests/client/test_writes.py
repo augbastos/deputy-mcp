@@ -576,16 +576,17 @@ async def test_remove_unavailability_gated_when_writes_disabled(
 async def test_remove_unavailability_reports_the_dates_left_in_the_series(
     write_client: DeputyClient, deputy_api: respx.MockRouter, make_unavailability: PayloadFactory
 ) -> None:
-    # 241 is over: it no longer blocks anything, so it is not counted.
+    # 241 is over and 240 is the block's own record: neither is a date still blocked.
+    later = 4_100_000_000
     series = [
-        make_unavailability(Id=n, Type=1, Schedule=55, EndTime=end)
-        for n, end in ((242, 4_100_000_000), (241, 1), (243, 4_100_000_000), (244, 4_100_000_000))
+        make_unavailability(Id=n, Type=kind, Schedule=55, EndTime=end)
+        for n, kind, end in ((242, 2, later), (240, 1, later), (241, 2, 1), (243, 2, later))
     ]
     other = make_unavailability(Id=300)
     _mock_blocks(deputy_api, [*series, other], [*series[1:], other])
     delete = deputy_api.delete("/my/unavail/242").mock(return_value=httpx.Response(200, text=""))
     left = await write_client.remove_unavailability(242)
-    assert [block.Id for block in left] == [243, 244]
+    assert [block.Id for block in left] == [243]
     assert delete.call_count == 1
 
 
@@ -701,3 +702,27 @@ async def test_clock_in_asks_the_timesheets_when_me_does_not_say(
     with pytest.raises(DeputyError, match=reason):
         await write_client.clock_in(opunit_id=11)
     assert not start.called
+
+
+@pytest.mark.parametrize(("running", "says"), [(None, "off the clock now"), (7001, "HTTP 412")])
+async def test_clock_out_that_deputy_rejects_says_whether_the_shift_ended(
+    write_client: DeputyClient,
+    deputy_api: respx.MockRouter,
+    make_whoami: PayloadFactory,
+    running: int | None,
+    says: str,
+) -> None:
+    # A live install ends and drops a timesheet under 15 minutes, answering 412.
+    deputy_api.get("/me").mock(
+        side_effect=[
+            httpx.Response(200, json=make_whoami(InProgressTS={"Id": 7001})),
+            httpx.Response(200, json=make_whoami(InProgressTS=running)),
+        ]
+    )
+    deputy_api.post("/supervise/timesheet/end").mock(
+        return_value=httpx.Response(412, json={"error": {"message": "less than 15 minutes"}})
+    )
+    with pytest.raises(DeputyError, match="less than 15 minutes") as exc:
+        await write_client.clock_out()
+    assert says in exc.value.message
+    assert ("off the clock" in exc.value.message) is (running is None)

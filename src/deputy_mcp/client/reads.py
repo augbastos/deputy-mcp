@@ -61,10 +61,9 @@ __all__ = [
 #: (both the QUERY ``join`` sent here and the key the response is read back under, in
 #: :mod:`deputy_mcp.render`). Re-exported from :mod:`deputy_mcp.client` as the client's
 #: public surface so consumers never deep-import this mixin module. "EmployeeObject" is
-#: Deputy's documented example name. The join is only used on manager/admin QUERY paths,
-#: which an employee-level live run could not exercise (Roster/INFO is not reachable at
-#: that level), so the live suite probes it for manager tokens; keeping it in one place
-#: means a correction propagates to every send/parse site at once.
+#: the name a live install lists for both records (GET /resource/Roster/INFO), and the live
+#: suite checks it when run with a manager token; keeping it in one place means a correction
+#: propagates to every send/parse site at once.
 EMPLOYEE_JOIN = "EmployeeObject"
 
 _ModelT = TypeVar("_ModelT", bound=DeputyModel)
@@ -556,9 +555,29 @@ class ReadsMixin:
     async def get_my_unavailability(self, start: date, end: date) -> list[Unavailability]:
         """Return the caller's own unavailability in ``[start, end]``, earliest first.
 
-        ``GET /my/unavail/{start}/{end}`` is the self-service route. Deputy documents the
-        response only as "object", so both a list and an object of records are read, and
-        anything else raises: taken for "none", it would hide a block that exists.
+        Deputy adds the record of a repeating block itself to its dates, also outside the
+        range that holds its first date. It is left out when the dates speak for themselves:
+        some are listed, or all up to ``end`` exist and none falls in the range. Past the
+        last date Deputy has created, that record is the only trace of the block.
+        """
+        blocks = await self._unavailability_records(start, end)
+        dated = {block.Schedule for block in blocks if block.Type == 2}
+        return [
+            block
+            for block in blocks
+            if block.Type != 1
+            or not (
+                block.Schedule in dated
+                or end.isoformat() <= (block.MaxDateRecurringGenerated or "")[:10]
+            )
+        ]
+
+    async def _unavailability_records(self, start: date, end: date) -> list[Unavailability]:
+        """Every record of ``GET /my/unavail/{start}/{end}``, the self-service route.
+
+        Deputy documents the response only as "object" and a live install sends a list, so
+        both a list and an object of records are read, and anything else raises: taken for
+        "none", it would hide a block that exists.
         """
         path = f"/my/unavail/{start.isoformat()}/{end.isoformat()}"
         data = await self._http.request("GET", path, cacheable=True)

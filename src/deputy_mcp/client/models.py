@@ -9,7 +9,8 @@ Anything undocumented remains reachable via the model's extra attributes.
 Timestamp semantics (see the read notes, "Date/time & timezone semantics"):
 
 * ``StartTime`` / ``EndTime`` / ``ConfirmTime`` are unix timestamps in **integer UTC
-  seconds**. ``EndTime`` is ``None`` while a timesheet is still in progress.
+  seconds**. ``EndTime`` is ``None`` while a timesheet is still in progress, whatever
+  Deputy sends (see :class:`Timesheet`).
 * ``Date`` is the shift's **local business day** in the install/area timezone. Deputy
   documents it with a time and offset (``2022-09-01T00:00:00+10:00``); some answers carry
   a bare ``YYYY-MM-DD``. Only the first ten characters are the day.
@@ -24,7 +25,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any, Self
 
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
 
 from deputy_mcp.client.errors import DeputyAPIError
 
@@ -130,9 +131,11 @@ class Roster(_ShiftLike):
 class Timesheet(_ShiftLike):
     """Actual worked time / clock in-out record (``/resource/Timesheet``).
 
-    ``IsInProgress`` true means the employee is clocked in and has not clocked out
-    (``EndTime`` is null). FK fields: ``Employee`` -> Employee.Id,
-    ``Roster`` -> Roster.Id, ``OperationalUnit`` -> OperationalUnit.Id.
+    ``IsInProgress`` true means the employee is clocked in and has not clocked out. A live
+    install fills that record with an end one hour after the start and 1.00 hours of work,
+    so the end and the total of a running timesheet are dropped here. FK fields:
+    ``Employee`` -> Employee.Id, ``Roster`` -> Roster.Id,
+    ``OperationalUnit`` -> OperationalUnit.Id.
     """
 
     Roster: int | None = None
@@ -144,6 +147,12 @@ class Timesheet(_ShiftLike):
     TimeApproved: bool | None = None
     PayRuleApproved: bool | None = None
     Discarded: bool | None = None
+
+    @model_validator(mode="after")
+    def _running_has_no_end(self) -> Self:
+        if self.IsInProgress:
+            self.EndTime = self.EndTimeLocalized = self.TotalTime = None
+        return self
 
 
 class Employee(DeputyModel):
@@ -251,8 +260,9 @@ class Unavailability(DeputyModel):
 
     Created via ``POST /supervise/unavail``; the caller's own are listed by
     ``GET /my/unavail/{start}/{end}``. Fields follow Deputy's ``EmployeeAvailability``
-    object: ``Type`` is 0 for a one-off and 1 for a recurring block, whose dates are
-    separate records sharing one ``Schedule`` id.
+    object. ``Type`` is 0 for a one-off, 1 for the record of a repeating block itself
+    (dated like its first date) and 2 for each of its dates; those share one ``Schedule``
+    id, which is 0 for a one-off.
     """
 
     Id: int | None = None
@@ -264,6 +274,11 @@ class Unavailability(DeputyModel):
     Schedule: int | None = None
     Comment: str | None = None
     MaxDateRecurringGenerated: str | None = None
+
+    @property
+    def repeats(self) -> bool:
+        """Whether this record belongs to a repeating block."""
+        return bool(self.Type or self.Schedule)
 
 
 class WhoAmI(DeputyModel):

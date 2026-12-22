@@ -6,8 +6,9 @@ All notable changes to Deputy MCP. The format follows
 
 ## [Unreleased]
 
-Found by an audit of the whole project. Covered by automated tests; not yet run against a
-live install.
+Found by an audit of the whole project, then by running it against a live install with a
+manager's API token. What that run left out is listed in the [roadmap](ROADMAP.md) and is
+covered by automated tests only.
 
 ### Changed
 
@@ -35,6 +36,8 @@ Actions:
 - A clock-in or other action that times out now says it may still have been applied, and
   the next read is fresh, so checking before a retry shows the truth.
 - An action Deputy accepted with an answer that cannot be read says it may have applied.
+- Clocking out of a timesheet shorter than Deputy's minimum (15 minutes on the install
+  tested) says that you are off the clock and that Deputy may not have kept it.
 - `deputy_login` as another account now takes effect at once. The server kept answering as
   the previous person, and could clock that person in.
 
@@ -48,6 +51,8 @@ Answers that were wrong or incomplete:
 - `deputy_who_is_working` finds people who have since clocked out when asked about the
   past, and lists only the schedule for the future.
 - "Total worked" leaves out discarded timesheets and leave, which are now marked.
+- A running timesheet was shown with an end one hour after the start and 1.00 hours of
+  work, which Deputy fills in before anyone clocks out. It now has no end and no total.
 - Employee lookup named an unrelated area as the person's location when the ids matched.
 - Areas and employees whose record has no active flag were shown as inactive.
 - One unreadable record is reported by field name, without the values it holds.
@@ -68,7 +73,8 @@ Setup and command line:
 ### Added
 
 - `deputy_get_my_unavailability` lists the times you marked as unavailable, and
-  `deputy_remove_unavailability` removes one after you confirm it.
+  `deputy_remove_unavailability` removes one after you confirm it. Deputy removes the
+  coming dates of a repeating block together, so the question says so.
 - `deputy-mcp doctor` checks the setup step by step and marks what to fix.
 - Open shifts show their shift id, which `deputy_claim_open_shift` needs, and
   `deputy_search_shifts` with `open_only` starts today unless you give a date.

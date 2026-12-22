@@ -123,14 +123,16 @@ In iCal mode only the four tools marked *iCal* are registered.
 |---|---|---|
 | `deputy_claim_open_shift` | `shift_id` | Asks the user to confirm, then assigns the open shift to them |
 | `deputy_set_unavailability` | `start`, `end`, `reason`, `repeat` (RRULE) | Records a one-off or recurring block; both times need a UTC offset |
-| `deputy_remove_unavailability` | `unavailability_id` | Asks the user to confirm, removes the block and reads the list back |
+| `deputy_remove_unavailability` | `unavailability_id` | Asks the user to confirm, removes the block (all its coming dates, if it repeats) and reads the list back |
 | `deputy_clock_in` | `area_id` | Starts a timesheet now; refused when one is already running |
 | `deputy_clock_out` | `mealbreak_minutes` | Ends your running timesheet |
 
 Write tools are annotated `readOnlyHint=false` and `idempotentHint=false`, so clients can
 treat them accordingly. Only `deputy_remove_unavailability` deletes, and it alone carries
-`destructiveHint=true`. Deputy does not document whether removing one date of a repeating
-block removes the others, so the answer says how many upcoming dates are still blocked.
+`destructiveHint=true`. Removing one date of a repeating block removes all the coming ones:
+Deputy does not document that, but a live install does it, so the question put to the user
+says so.
+The list is still read back, and the answer counts any upcoming date that stayed.
 
 ### Resources and prompts
 
@@ -280,9 +282,11 @@ The self-service read paths (`/me`, `/my/roster`, `/my/timesheets`, `/my/colleag
 OAuth login and the employee-level permission degradation were validated in July 2026
 against a real Deputy install using an employee account. The manager-only reads and the
 write tools were exercised against a live install in October 2026, which produced the
-fixes in 0.4.0. The OAuth refresh endpoint was corrected in 0.2.0 to follow Deputy's
-documentation and has not yet been re-validated live, and neither have the changes listed
-as unreleased in the changelog. Changes are listed in [CHANGELOG.md](../CHANGELOG.md); planned work is in
-[ROADMAP.md](../ROADMAP.md).
+fixes in 0.4.0. The unreleased changes were run in December 2026 with a manager's API token:
+the read tools, `doctor`, setting, listing and removing unavailability, clocking in, and a
+clock-out Deputy rejected as too short. What has not been run live, such as the OAuth refresh
+endpoint corrected in 0.2.0 to follow Deputy's documentation, is listed in
+[ROADMAP.md](../ROADMAP.md) with the planned work. Changes are listed in
+[CHANGELOG.md](../CHANGELOG.md).
 
 Deputy MCP is an independent open-source project and is not affiliated with Deputy.
