@@ -130,7 +130,7 @@ In iCal mode only the four tools marked *iCal* are registered.
 Write tools are annotated `readOnlyHint=false` and `idempotentHint=false`, so clients can
 treat them accordingly. Only `deputy_remove_unavailability` deletes, and it alone carries
 `destructiveHint=true`. Deputy does not document whether removing one date of a repeating
-block removes the others, so the answer says how many of its dates are still blocked.
+block removes the others, so the answer says how many upcoming dates are still blocked.
 
 ### Resources and prompts
 
@@ -244,7 +244,7 @@ deputy-mcp login [--no-browser] | logout
 Add `--json` for machine output. With no subcommand, `deputy-mcp` starts the MCP server.
 
 `doctor` follows the path of a real request: settings, sign-in, Deputy's answer, and what
-the account may read. It changes nothing, prints no credential, and exits 1 when a step
+the account may read. It changes nothing in Deputy, prints no credential, and exits 1 when a step
 fails. Run it with the same `DEPUTY_*` values the MCP client passes to the server.
 
 ## Using the client from Python

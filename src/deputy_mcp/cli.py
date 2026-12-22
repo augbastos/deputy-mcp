@@ -308,7 +308,7 @@ def _cmd_doctor(as_json: bool) -> int:
         return int(failed)
     for check in checks:
         print(f"[{check.status}] {check.name}: {check.detail}")
-    print("Not ready: fix the line marked [fail], then run this again." if failed else "Ready.")
+    print("Not ready: fix what is marked [fail], then run this again." if failed else "Ready.")
     return int(failed)
 
 

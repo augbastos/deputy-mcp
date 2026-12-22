@@ -25,19 +25,22 @@ Deputy write conventions used below:
 
 from __future__ import annotations
 
-import contextlib
 from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any, TypeVar
 
 from deputy_mcp.client.errors import (
+    DeputyAPIError,
     DeputyError,
     DeputyPermissionError,
     DeputyWritesDisabledError,
 )
 from deputy_mcp.client.models import DeputyModel, Roster, Timesheet, Unavailability
 from deputy_mcp.client.reads import in_progress_timesheet_id
+from deputy_mcp.client.whoami import whoami_is_off_the_clock
 
 if TYPE_CHECKING:
+    import asyncio
+
     from deputy_mcp.client.http import DeputyHTTP
     from deputy_mcp.client.models import OperationalUnit, WhoAmI
 
@@ -75,6 +78,7 @@ class WritesMixin:
 
     if TYPE_CHECKING:  # provided by the composed DeputyClient / ReadsMixin
         _http: DeputyHTTP
+        _clock_in_lock: asyncio.Lock
 
         async def own_employee_id(self) -> int: ...
 
@@ -240,26 +244,45 @@ class WritesMixin:
         """Remove one of the caller's own unavailability blocks.
 
         ``DELETE /my/unavail/{id}`` documents neither its response nor, for a recurring
-        block, whether one date or every date goes. So the list is read again afterwards:
-        a block that is still there raises, and the dates left in the same series are
-        returned (empty for a one-off).
+        block, whether one date or every date goes. So the list is read again afterwards,
+        also when the answer to the DELETE was lost or unreadable: the list decides. The
+        upcoming dates left in the same series are returned (empty for a one-off).
 
         Raises:
             DeputyWritesDisabledError: When writes are disabled.
-            DeputyError: The block is not the caller's, or is still there afterwards.
+            DeputyError: The block is not the caller's, is still there afterwards, or the
+                list could not be read to tell.
             DeputyPermissionError: HTTP 403 -- the user may not remove it.
         """
         self._require_writes()
         block = await self.find_my_unavailability(unavailability_id)
-        await self._http.request("DELETE", f"/my/unavail/{unavailability_id}")
-        left = await self._my_blocks()
-        if any(other.Id == unavailability_id for other in left):
+        failure: DeputyAPIError | None = None
+        try:
+            await self._http.request("DELETE", f"/my/unavail/{unavailability_id}")
+        except DeputyAPIError as exc:
+            failure = exc
+        try:
+            left = await self._my_blocks()
+        except DeputyError as exc:
             raise DeputyError(
+                f"Deputy was asked to remove unavailability {unavailability_id}, but the "
+                "result could not be checked.",
+                hint="Look at your unavailability in the Deputy app: it may be gone already.",
+            ) from (failure or exc)
+        if any(other.Id == unavailability_id for other in left):
+            raise failure or DeputyError(
                 f"Deputy accepted the request, but unavailability {unavailability_id} is "
                 "still there.",
                 hint="Remove it in the Deputy app.",
             )
-        return [other for other in left if block.Schedule and other.Schedule == block.Schedule]
+        now = datetime.now(UTC).timestamp()
+        return [
+            other
+            for other in left
+            if block.Schedule
+            and other.Schedule == block.Schedule
+            and (other.EndTime is None or other.EndTime > now)
+        ]
 
     async def clock_in(
         self, opunit_id: int | None = None, roster_id: int | None = None
@@ -273,7 +296,8 @@ class WritesMixin:
         name the area (clocking into the wrong location is a real-world hazard).
 
         Deputy would start a second timesheet for someone already on the clock, so ``/me``
-        is asked first and a running timesheet is refused.
+        is asked first and a running timesheet is refused. One clock-in runs at a time, so
+        two requests sent together cannot both pass that check.
 
         Args:
             opunit_id: ``OperationalUnit.Id`` (the area/location) to clock into. When
@@ -293,16 +317,17 @@ class WritesMixin:
                 this employee (an employee token can generally act on self only).
         """
         self._require_writes()
-        await self._refuse_second_clock_in()
-        employee_id = await self.own_employee_id()
-        resolved_opunit = await self._resolve_clock_in_opunit(opunit_id)
-        body: dict[str, Any] = {
-            "intEmployeeId": employee_id,
-            "intOpunitId": resolved_opunit,
-        }
-        if roster_id is not None:
-            body["intRosterId"] = roster_id
-        data = await self._http.request("POST", "/supervise/timesheet/start", json_body=body)
+        async with self._clock_in_lock:
+            await self._refuse_second_clock_in()
+            employee_id = await self.own_employee_id()
+            resolved_opunit = await self._resolve_clock_in_opunit(opunit_id)
+            body: dict[str, Any] = {
+                "intEmployeeId": employee_id,
+                "intOpunitId": resolved_opunit,
+            }
+            if roster_id is not None:
+                body["intRosterId"] = roster_id
+            data = await self._http.request("POST", "/supervise/timesheet/start", json_body=body)
         return _as_model(data, Timesheet)
 
     async def clock_out(
@@ -364,20 +389,39 @@ class WritesMixin:
     async def _refuse_second_clock_in(self) -> None:
         """Raise when the caller is already on the clock, saying since when if known.
 
-        The cache is dropped first, since they may have clocked in on another device.
+        The cache is dropped first, since they may have clocked in on another device. When
+        ``/me`` does not say, their timesheets decide; when those cannot be read either,
+        the clock-in is refused rather than risk a second timesheet.
         """
         self._http.invalidate()
-        timesheet_id = in_progress_timesheet_id(await self.whoami())
-        if timesheet_id is None:
+        who = await self.whoami()
+        if whoami_is_off_the_clock(who):
             return
+        timesheet_id = in_progress_timesheet_id(who)
+        try:
+            sheets = await self._my_timesheets()
+        except DeputyError as exc:
+            if timesheet_id is None:
+                raise DeputyError(
+                    "Could not tell whether you are already clocked in, so no timesheet was "
+                    "started.",
+                    hint="Clock in with the Deputy app.",
+                ) from exc
+            sheets = []  # the start time is a detail; the refusal stands
+        if timesheet_id is None:
+            running = next((sheet for sheet in sheets if sheet.IsInProgress), None)
+        else:
+            running = next((sheet for sheet in sheets if sheet.Id == timesheet_id), None)
         since = ""
-        with contextlib.suppress(DeputyError):  # the start time is a detail; the refusal stands
-            for sheet in await self._my_timesheets():
-                if sheet.Id == timesheet_id and sheet.StartTimeLocalized:
-                    since = f" since {sheet.StartTimeLocalized[:16].replace('T', ' ')}"
-                elif sheet.Id == timesheet_id and sheet.StartTime is not None:
-                    started = datetime.fromtimestamp(sheet.StartTime, UTC)
-                    since = f" since {started:%Y-%m-%d %H:%M} UTC"
+        if running is not None:
+            timesheet_id = running.Id
+            if running.StartTimeLocalized:
+                since = f" since {running.StartTimeLocalized[:16].replace('T', ' ')}"
+            elif running.StartTime is not None:
+                started = datetime.fromtimestamp(running.StartTime, UTC)
+                since = f" since {started:%Y-%m-%d %H:%M} UTC"
+        elif timesheet_id is None:
+            return
         raise DeputyError(
             f"You are already clocked in{since} (timesheet {timesheet_id}); a second "
             "timesheet was not started.",

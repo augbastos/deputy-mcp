@@ -576,7 +576,11 @@ async def test_remove_unavailability_gated_when_writes_disabled(
 async def test_remove_unavailability_reports_the_dates_left_in_the_series(
     write_client: DeputyClient, deputy_api: respx.MockRouter, make_unavailability: PayloadFactory
 ) -> None:
-    series = [make_unavailability(Id=n, Type=1, Schedule=55) for n in (242, 243, 244)]
+    # 241 is over: it no longer blocks anything, so it is not counted.
+    series = [
+        make_unavailability(Id=n, Type=1, Schedule=55, EndTime=end)
+        for n, end in ((242, 4_100_000_000), (241, 1), (243, 4_100_000_000), (244, 4_100_000_000))
+    ]
     other = make_unavailability(Id=300)
     _mock_blocks(deputy_api, [*series, other], [*series[1:], other])
     delete = deputy_api.delete("/my/unavail/242").mock(return_value=httpx.Response(200, text=""))
@@ -615,3 +619,85 @@ async def test_remove_unavailability_that_deputy_kept_is_an_error(
     deputy_api.delete("/my/unavail/242").mock(return_value=httpx.Response(200, json={}))
     with pytest.raises(DeputyError, match="still there"):
         await write_client.remove_unavailability(242)
+
+
+@pytest.mark.parametrize(
+    "answer", [httpx.Response(200, text="Deleted"), httpx.Response(504), httpx.ReadTimeout("slow")]
+)
+async def test_remove_unavailability_trusts_the_list_over_a_lost_answer(
+    write_client: DeputyClient,
+    deputy_api: respx.MockRouter,
+    make_unavailability: PayloadFactory,
+    answer: Any,
+) -> None:
+    _mock_blocks(deputy_api, [make_unavailability()], [])
+    deputy_api.delete("/my/unavail/242").mock(side_effect=[answer])
+    assert await write_client.remove_unavailability(242) == []
+
+
+async def test_remove_unavailability_that_cannot_be_checked_says_it_may_be_gone(
+    write_client: DeputyClient, deputy_api: respx.MockRouter, make_unavailability: PayloadFactory
+) -> None:
+    deputy_api.get(path__regex=r"/my/unavail/[\d-]+/[\d-]+$").mock(
+        side_effect=[httpx.Response(200, json=[make_unavailability()]), httpx.Response(403)]
+    )
+    deputy_api.delete("/my/unavail/242").mock(return_value=httpx.Response(200, json={}))
+    with pytest.raises(DeputyError, match="could not be checked") as exc:
+        await write_client.remove_unavailability(242)
+    assert "may be gone already" in (exc.value.hint or "")
+
+
+async def test_two_clock_ins_sent_together_start_one_timesheet(
+    write_client: DeputyClient,
+    deputy_api: respx.MockRouter,
+    make_whoami: PayloadFactory,
+    make_timesheet: PayloadFactory,
+) -> None:
+    running = make_timesheet(Id=7001, EndTime=None, IsInProgress=True)
+    start = deputy_api.post("/supervise/timesheet/start").mock(
+        return_value=httpx.Response(200, json=running)
+    )
+    deputy_api.get("/me").mock(
+        side_effect=lambda _request: httpx.Response(
+            200, json=make_whoami(InProgressTS=7001 if start.called else None)
+        )
+    )
+    deputy_api.get("/my/timesheets").mock(return_value=httpx.Response(200, json=[running]))
+    results = await asyncio.gather(
+        write_client.clock_in(opunit_id=11),
+        write_client.clock_in(opunit_id=11),
+        return_exceptions=True,
+    )
+    assert start.call_count == 1
+    assert [type(result).__name__ for result in results] == ["Timesheet", "DeputyError"]
+
+
+@pytest.mark.parametrize("unclear", [{}, {"InProgressTS": {"State": "running"}}])
+@pytest.mark.parametrize("on_the_clock", [True, False, None])
+async def test_clock_in_asks_the_timesheets_when_me_does_not_say(
+    write_client: DeputyClient,
+    deputy_api: respx.MockRouter,
+    make_timesheet: PayloadFactory,
+    unclear: dict[str, Any],
+    on_the_clock: bool | None,
+) -> None:
+    deputy_api.get("/me").mock(
+        return_value=httpx.Response(200, json={"EmployeeId": 101, **unclear})
+    )
+    sheet = make_timesheet(Id=7001, IsInProgress=on_the_clock)
+    deputy_api.get("/my/timesheets").mock(
+        return_value=httpx.Response(403)
+        if on_the_clock is None
+        else httpx.Response(200, json=[sheet])
+    )
+    start = deputy_api.post("/supervise/timesheet/start").mock(
+        return_value=httpx.Response(200, json=sheet)
+    )
+    if on_the_clock is False:
+        await write_client.clock_in(opunit_id=11)
+        assert start.call_count == 1
+        return
+    reason = "Could not tell" if on_the_clock is None else "already clocked in since"
+    with pytest.raises(DeputyError, match=reason):
+        await write_client.clock_in(opunit_id=11)
+    assert not start.called

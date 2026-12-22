@@ -112,8 +112,8 @@ All settings are listed in [`.env.example`](.env.example).
   don't exist for the agent.
 - **You confirm** before a shift is claimed, since that skips Deputy's approval step, and
   before an unavailability block is removed.
-- **One timesheet at a time**: asking to clock in twice tells you since when you are on the
-  clock instead of starting a second timesheet.
+- **One timesheet at a time**: asking to clock in while already on the clock is refused,
+  with the start time when Deputy gives it.
 - **No guessing**: if a name matches several people, you get the list, not the first one.
 - **Credential protection**: by default, tokens go only to `https://*.deputy.com`
   and OAuth tokens live in your OS keychain; errors are scrubbed of secrets before

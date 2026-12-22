@@ -429,6 +429,7 @@ def make_whoami() -> Callable[..., dict[str, Any]]:
             "Name": "Alex Rivera",
             "Company": 1,
             "CompanyName": "Cloud Nine Cafe",
+            "InProgressTS": None,
             "Permissions": {},
         }
         base.update(overrides)

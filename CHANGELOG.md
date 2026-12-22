@@ -15,7 +15,7 @@ live install.
   (`2026-07-20T09:00:00+01:00`). A time without one was stored as UTC, so the wrong hours
   were blocked anywhere outside UTC, and mixing the two forms failed without a reason.
 - `deputy_clock_in` refuses to start a second timesheet and says since when you are clocked
-  in. Asking twice used to create two.
+  in. Nothing stopped a repeated request from starting another.
 - `deputy_clock_in` no longer picks an area for an employee from their upcoming shifts; it
   asks for one unless the install's area list shows there is only one.
 - "Today" and "this week" follow the date of the machine running the server, not UTC. In
@@ -69,7 +69,7 @@ Setup and command line:
 
 - `deputy_get_my_unavailability` lists the times you marked as unavailable, and
   `deputy_remove_unavailability` removes one after you confirm it.
-- `deputy-mcp doctor` checks the setup step by step and names the one thing to fix.
+- `deputy-mcp doctor` checks the setup step by step and marks what to fix.
 - Open shifts show their shift id, which `deputy_claim_open_shift` needs, and
   `deputy_search_shifts` with `open_only` starts today unless you give a date.
 

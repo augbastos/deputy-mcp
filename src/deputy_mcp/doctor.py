@@ -1,8 +1,8 @@
 """Setup checks behind ``deputy-mcp doctor``.
 
 Walks the path a real request takes (settings, sign-in, Deputy's answer, what this account
-may read) and stops at the first step that blocks the rest, so the one line marked
-``fail`` is the one to fix. Read-only, and no credential is ever part of a result.
+may read) and stops at a step that blocks the rest, so what is marked ``fail`` is what to
+fix. Changes nothing in Deputy, and no credential is ever part of a result.
 """
 
 from __future__ import annotations
