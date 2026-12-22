@@ -163,10 +163,9 @@ notes are in the [changelog](CHANGELOG.md).
 
 ## Status
 
-The read tools, OAuth sign-in, manager tools and actions have been run against a real
-Deputy install (most recently for 0.4.x). The OAuth token refresh, and changes listed as
-unreleased in the changelog, are covered by automated tests only. Not affiliated with
-Deputy.
+As of 0.4.x, the read tools, OAuth sign-in, manager tools and actions had been run against
+a real Deputy install. The OAuth token refresh, and everything listed as unreleased in the
+[changelog](CHANGELOG.md), are covered by automated tests only. Not affiliated with Deputy.
 
 ## More
 

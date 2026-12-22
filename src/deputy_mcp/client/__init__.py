@@ -12,6 +12,7 @@ MCP-free by design.
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, date
 from types import TracebackType
 from typing import Any, Literal
@@ -163,11 +164,14 @@ class DeputyClient(ReadsMixin, WritesMixin):
     def _http(self, value: DeputyHTTP) -> None:
         self._transport = value
 
-    def use_tokens(self, tokens: OAuthTokens) -> None:
-        """Act as the account that just signed in (no-op unless OAuth is the active mode)."""
+    async def sign_in(self, tokens: OAuthTokens) -> None:
+        """Store a fresh sign-in and, when OAuth is the active mode, act as that account."""
         if self._config.auth_kind == "oauth":
-            self._http.apply_tokens(tokens)
+            await self._http.switch_account(tokens)
             self.upcoming_shifts_only = False
+            return
+        store = resolve_token_store(self._config.token_store_path, self._config.oauth_client_id)
+        await asyncio.to_thread(store.save, tokens)
 
     def _ical_only_error(self) -> DeputyError:
         """The error raised when an API-only capability is used in iCal mode."""

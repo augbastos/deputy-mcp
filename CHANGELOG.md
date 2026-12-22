@@ -32,6 +32,7 @@ Actions:
   used a copy up to 30 seconds old. It now asks Deputy again, and so does clock-out.
 - A clock-in or other action that times out now says it may still have been applied, and
   the next read is fresh, so checking before a retry shows the truth.
+- An action Deputy accepted with an answer that cannot be read says it may have applied.
 - `deputy_login` as another account now takes effect at once. The server kept answering as
   the previous person, and could clock that person in.
 
@@ -40,7 +41,8 @@ Answers that were wrong or incomplete:
 - A redirect, a maintenance page or a page that is not a calendar is reported as an error,
   not as "no shifts".
 - The last day of a range was dropped when Deputy sends dates in its documented long form.
-- An employee asking for past shifts is told Deputy only returns upcoming ones.
+- An employee asking for past shifts is told Deputy only returns upcoming ones, in the
+  markdown answers and on the command line.
 - `deputy_who_is_working` finds people who have since clocked out when asked about the
   past, and lists only the schedule for the future.
 - "Total worked" leaves out discarded timesheets and leave, which are now marked.

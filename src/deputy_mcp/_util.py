@@ -17,18 +17,29 @@ from urllib.parse import urlsplit
 DEFAULT_REDIRECT_PORT = 8823
 
 
-def normalize_base_url(raw: str) -> str:
-    """Normalize a Deputy base URL to the bare install origin.
+#: API path suffixes a user may paste along with a custom host.
+_API_SUFFIXES = ("/api/v1", "/api/v2")
 
-    Accepts the value with or without a scheme, and drops whatever follows the host
-    (``/api/v1``, or the page a user copied from the browser), returning just
-    ``https://{install}.{geo}.deputy.com``. A missing scheme defaults to ``https``.
+
+def normalize_base_url(raw: str) -> str:
+    """Normalize a Deputy base URL to the install's root.
+
+    Accepts the value with or without a scheme (``https`` by default). On a Deputy host
+    whatever follows the host is dropped (``/api/v1``, or the page a user copied from the
+    browser). A custom host may serve Deputy under a path, so only the API suffix goes.
     """
     url = raw.strip()
     if "://" not in url:
         url = f"https://{url}"
     parts = urlsplit(url)
-    return f"{parts.scheme}://{parts.netloc}"
+    if (parts.hostname or "").endswith(".deputy.com"):
+        return f"{parts.scheme}://{parts.netloc}"
+    url = url.rstrip("/")
+    for suffix in _API_SUFFIXES:
+        if url.lower().endswith(suffix):
+            url = url[: -len(suffix)]
+            break
+    return url.rstrip("/")
 
 
 __all__ = ["DEFAULT_REDIRECT_PORT", "normalize_base_url"]

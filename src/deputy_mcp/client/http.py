@@ -104,6 +104,8 @@ class DeputyHTTP:
             timeout=config.timeout,
         )
         self._cache: dict[str, tuple[float, Any]] = {}
+        # Bumped by every invalidate(), so a read already in flight is not cached after it.
+        self._generation = 0
         if oauth_tokens is not None:
             self.apply_tokens(oauth_tokens)
         elif token_store is None:
@@ -193,6 +195,7 @@ class DeputyHTTP:
         """
         attempt = 0
         while True:
+            generation = self._generation
             try:
                 response = await self._client.request(method, path, json=json_body, params=params)
             except httpx.ConnectError as exc:
@@ -217,7 +220,7 @@ class DeputyHTTP:
             status = response.status_code
             if status < 300:
                 data = _parse_response(response, retryable=retryable)
-                if key is not None:
+                if key is not None and generation == self._generation:
                     self._cache_set(key, data)
                 return data
 
@@ -326,6 +329,17 @@ class DeputyHTTP:
             if self._token_store is not None:
                 await asyncio.to_thread(self._token_store.save, new_tokens)
 
+    async def switch_account(self, tokens: OAuthTokens) -> None:
+        """Store and use the tokens of a fresh sign-in, which may be another person's.
+
+        Takes the refresh lock: a refresh of the previous account still in flight would
+        otherwise finish later and put that account back, in memory and in the store.
+        """
+        async with self._refresh_lock:
+            if self._token_store is not None:
+                await asyncio.to_thread(self._token_store.save, tokens)
+            self.apply_tokens(tokens)
+
     def apply_tokens(self, tokens: OAuthTokens) -> None:
         """Switch the transport to ``tokens`` for every subsequent request.
 
@@ -345,6 +359,7 @@ class DeputyHTTP:
 
     def invalidate(self) -> None:
         """Clear the entire read cache (after every write and every token change)."""
+        self._generation += 1
         self._cache.clear()
 
     async def aclose(self) -> None:

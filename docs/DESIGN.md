@@ -27,7 +27,8 @@ flowchart LR
 - `server/` adapts it to MCP with FastMCP 4: argument validation, tool descriptions a
   model can choose between, markdown or JSON output, and the confirmation gate.
 - One renderer (`render.py`) serves both surfaces. Times use the local offset each Deputy
-  record carries; a record without one is shown in UTC and labelled so.
+  record carries; one without it is shown in the install's timezone if the server can read
+  that, otherwise in UTC, and labelled either way.
 
 ## Engineering decisions
 
@@ -95,7 +96,7 @@ and exercise the open-shift confirmation on both.
 
 Every tool takes `response_format`: `"markdown"` (default) or `"json"`. Dates are
 ISO `YYYY-MM-DD`; times are the workplace's local time as each record states it. In iCal
-mode they are local when the feed names a timezone, otherwise UTC.
+mode they are local when the event names its timezone, otherwise UTC.
 
 ### Read tools — always registered
 

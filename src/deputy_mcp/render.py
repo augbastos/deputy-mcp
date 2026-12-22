@@ -197,26 +197,23 @@ def _jsonable(value: Any) -> Any:
     """Recursively convert pydantic models/containers to JSON-safe values.
 
     Employee data is projected, not dumped: an ``Employee`` record, and the employee
-    joined onto a roster or timesheet, keep only :data:`PUBLIC_EMPLOYEE_FIELDS`, and the
-    profiles Deputy attaches as :data:`_METADATA` are dropped. Deputy's
+    joined onto any other record, keep only :data:`PUBLIC_EMPLOYEE_FIELDS`, and the
+    profiles Deputy attaches as :data:`_METADATA` are dropped at every depth. Deputy's
     employee payloads also carry a date of birth, contact links and whatever undocumented
     fields an install adds, none of which a tool answer needs.
     """
     if isinstance(value, Employee):
         return public_employee(value.model_dump(mode="json"))
-    if isinstance(value, (Roster, Timesheet)):
-        dumped = value.model_dump(mode="json")
-        dumped.pop(_METADATA, None)
-        joined = dumped.get(EMPLOYEE_JOIN)
-        if isinstance(joined, Mapping):
-            dumped[EMPLOYEE_JOIN] = public_employee(joined)
-        elif isinstance(joined, list):
-            dumped[EMPLOYEE_JOIN] = [public_employee(j) for j in joined if isinstance(j, Mapping)]
-        return dumped
     if isinstance(value, BaseModel):
-        return value.model_dump(mode="json")
+        value = value.model_dump(mode="json")
     if isinstance(value, Mapping):
-        return {key: _jsonable(item) for key, item in value.items()}
+        cleaned = {key: _jsonable(item) for key, item in value.items() if key != _METADATA}
+        joined = cleaned.get(EMPLOYEE_JOIN)
+        if isinstance(joined, Mapping):
+            cleaned[EMPLOYEE_JOIN] = public_employee(joined)
+        elif isinstance(joined, list):
+            cleaned[EMPLOYEE_JOIN] = [public_employee(j) for j in joined if isinstance(j, Mapping)]
+        return cleaned
     if isinstance(value, (list, tuple)):
         return [_jsonable(item) for item in value]
     return value
@@ -257,7 +254,7 @@ def _joined_employee(obj: Roster | Timesheet) -> Employee | None:
     if isinstance(raw, list):
         raw = raw[0] if raw else None
     if isinstance(raw, dict):
-        return Employee.model_validate(raw)
+        return Employee.from_api(raw)
     return None
 
 

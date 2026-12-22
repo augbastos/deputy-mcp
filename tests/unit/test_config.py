@@ -251,3 +251,14 @@ def test_webcal_calendar_link_is_read_over_https() -> None:
     link = "webcal://cloud-nine-cafe.eu.deputy.com/ical/fictional.ics"
     config = DeputyConfig.from_env({"DEPUTY_CALENDAR_URL": link})
     assert config.calendar_url_value() == link.replace("webcal://", "https://")
+
+
+def test_a_custom_host_keeps_the_path_deputy_is_served_under() -> None:
+    with pytest.warns(UserWarning, match="DEPUTY_ALLOW_CUSTOM_HOST"):
+        cfg = DeputyConfig.from_env(
+            _base_env(
+                DEPUTY_BASE_URL="https://gateway.acme.example/deputy/api/v1/",
+                DEPUTY_ALLOW_CUSTOM_HOST="true",
+            )
+        )
+    assert cfg.base_url == "https://gateway.acme.example/deputy"

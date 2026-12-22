@@ -7,8 +7,12 @@ What Deputy MCP may do next. Nothing here ships today; for current behaviour see
 ## Validation gaps to close first
 
 The self-service reads, OAuth login, employee-level permission handling, manager reads
-and write tools have been exercised against a live Deputy install. These have not:
+and write tools had been exercised against a live Deputy install as of 0.4.x. These have
+not:
 
+- **Everything listed as unreleased in the changelog.**
+- **Employee names on manager reads.** They come from the `EmployeeObject` association,
+  Deputy's documented example; the live suite probes it when run with a manager token.
 - **OAuth refresh.** 0.2.0 moved refreshes to the install-scoped token endpoint Deputy
   documents. The next live run should confirm a full 24-hour refresh and rotation cycle.
 - **Rate limits and error bodies.** Deputy documents neither. Retry and backoff are

@@ -12,6 +12,7 @@ whoami-derived cache on :class:`DeputyClient`).
 
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 from collections.abc import AsyncIterator, Callable
@@ -472,3 +473,45 @@ async def test_clock_in_never_guesses_the_area_from_an_employees_own_shifts(
     with pytest.raises(DeputyError, match="which area"):
         await write_client.clock_in()
     assert start.call_count == 0
+
+
+@pytest.mark.parametrize("record", [{"Id": {"x": 1}}, None, []])
+async def test_accepted_write_with_an_unreadable_answer_says_it_may_have_applied(
+    write_client: DeputyClient,
+    deputy_api: respx.MockRouter,
+    make_whoami: PayloadFactory,
+    record: Any,
+) -> None:
+    _mock_whoami(deputy_api, make_whoami)
+    deputy_api.post("/supervise/timesheet/start").mock(
+        return_value=httpx.Response(200, json=record)
+    )
+    with pytest.raises(DeputyError) as exc:
+        await write_client.clock_in(opunit_id=11)
+    assert "may still have applied" in (exc.value.hint or "")
+
+
+async def test_a_read_in_flight_during_a_write_is_not_cached(
+    write_client: DeputyClient,
+    deputy_api: respx.MockRouter,
+    make_whoami: PayloadFactory,
+    make_timesheet: PayloadFactory,
+) -> None:
+    release = asyncio.Event()
+
+    async def slow_then_fresh(_request: httpx.Request) -> httpx.Response:
+        if not release.is_set():
+            await release.wait()
+            return httpx.Response(200, json=make_whoami(InProgressTS=7001))
+        return httpx.Response(200, json=make_whoami(InProgressTS=None))
+
+    deputy_api.get("/me").mock(side_effect=slow_then_fresh)
+    deputy_api.post("/supervise/timesheet/end").mock(
+        return_value=httpx.Response(200, json=make_timesheet(Id=7001))
+    )
+    stale = asyncio.create_task(write_client.whoami())
+    await asyncio.sleep(0)
+    await write_client.clock_out(timesheet_id=7001)
+    release.set()
+    await stale
+    assert (await write_client.whoami()).model_extra["InProgressTS"] is None

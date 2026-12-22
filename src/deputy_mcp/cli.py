@@ -237,6 +237,12 @@ async def _cmd_roster(client: DeputyClient, args: argparse.Namespace) -> None:
         rosters = await client.get_team_roster(start, end, args.area)
     else:
         rosters = await client.get_my_roster(start, end)
+        if client.upcoming_shifts_only and start < date.today():
+            print(
+                "Note: Deputy only returns upcoming shifts at your access level; earlier ones "
+                "are missing.",
+                file=sys.stderr,
+            )
     if args.as_json:
         _emit_json(rosters)
         return

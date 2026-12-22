@@ -17,6 +17,7 @@ Every credential and token here is FICTIONAL (see ``tests/conftest.py``).
 
 from __future__ import annotations
 
+import asyncio
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -184,3 +185,33 @@ async def test_oauth_client_without_token_store_raises_run_login_error(tmp_path:
         await client.aclose()
 
     assert "deputy-mcp login" in str(excinfo.value)
+
+
+async def test_a_refresh_in_flight_does_not_undo_a_new_sign_in(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store_path = tmp_path / "token.json"
+    _write_tokens(store_path, access="alex-old", refresh="alex-1", expires_at=1.0)
+    refreshing, release = asyncio.Event(), asyncio.Event()
+
+    async def slow_refresh(*_args: Any, **_kwargs: Any) -> OAuthTokens:
+        refreshing.set()
+        await release.wait()
+        return OAuthTokens("alex-new", "alex-2", time.time() + 3600, _INSTALL)
+
+    monkeypatch.setattr("deputy_mcp.oauth.refresh", slow_refresh)
+    with respx.mock:
+        me = respx.get(f"{_API_BASE}/me").mock(return_value=httpx.Response(200, json={}))
+        async with DeputyClient(_oauth_config(store_path)) as client:
+            read = asyncio.create_task(client.whoami())
+            await refreshing.wait()
+            sign_in = asyncio.create_task(
+                client.sign_in(OAuthTokens("sam", "sam-1", time.time() + 3600, _INSTALL))
+            )
+            await asyncio.sleep(0)
+            release.set()
+            await asyncio.gather(read, sign_in)
+            await client.whoami()
+    assert me.calls.last.request.headers["Authorization"] == "Bearer sam"
+    stored = FileTokenStore(store_path).load()
+    assert stored is not None and stored.access_token == "sam"

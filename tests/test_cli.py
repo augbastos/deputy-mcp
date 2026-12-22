@@ -36,6 +36,8 @@ PayloadFactory = Any
 class FakeClient:
     """A stand-in for ``DeputyClient`` returning canned models (or raising)."""
 
+    upcoming_shifts_only = False
+
     def __init__(self, **values: Any) -> None:
         self._values = values
         self.calls: dict[str, Any] = {}
@@ -359,3 +361,15 @@ def test_a_name_the_output_encoding_lacks_does_not_crash(
     assert cli.main(["roster", "--team"]) == 0
     out.flush()
     assert b"?ukasz Nowak" in out.buffer.getvalue()  # type: ignore[attr-defined]
+
+
+def test_roster_says_when_deputy_hides_past_shifts(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake = FakeClient(rosters=[])
+    fake.upcoming_shifts_only = True
+    _install(monkeypatch, fake)
+    assert cli.main(["roster", "--start", "2021-01-01", "--json"]) == 0
+    captured = capsys.readouterr()
+    assert json.loads(captured.out) == []
+    assert "earlier ones are missing" in captured.err

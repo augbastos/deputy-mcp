@@ -192,6 +192,12 @@ async def test_get_my_roster_falls_back_to_my_roster_on_query_403(
     assert [r.Id for r in result] == [5]
     assert query.called  # the admin path was attempted
     assert my_route.called  # then it degraded to the self-service feed
+    assert client.upcoming_shifts_only
+
+    # Access was raised while the server ran: the history is complete again.
+    query.mock(return_value=httpx.Response(200, json=[make_roster(Id=5)]))
+    await client.get_my_roster(date(2021, 1, 1), date(2021, 1, 30))
+    assert not client.upcoming_shifts_only
 
 
 async def test_get_my_roster_past_window_queries_by_own_id(
@@ -816,11 +822,14 @@ async def test_who_is_working_in_the_past_includes_people_who_have_clocked_out(
 ) -> None:
     still_on = make_timesheet(Id=7001, EndTime=None, IsInProgress=True)
     ended = make_timesheet(Id=7002, IsInProgress=False)
+    on_leave = make_timesheet(Id=7003, IsInProgress=False, LeaveId=5)
+    discarded = make_timesheet(Id=7004, IsInProgress=False, Discarded=True)
 
     def answer(request: httpx.Request) -> httpx.Response:
         fields = {c["field"] for c in json.loads(request.content)["search"].values()}
         # Deputy may hold an EndTime on a running timesheet: it must not be listed twice.
-        return httpx.Response(200, json=[still_on, ended] if "EndTime" in fields else [still_on])
+        spanning = [still_on, ended, on_leave, discarded]
+        return httpx.Response(200, json=spanning if "EndTime" in fields else [still_on])
 
     deputy_api.post("/resource/Timesheet/QUERY").mock(side_effect=answer)
     deputy_api.post("/resource/Roster/QUERY").mock(return_value=httpx.Response(200, json=[]))

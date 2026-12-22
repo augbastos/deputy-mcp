@@ -57,3 +57,18 @@ def test_leave_is_marked_and_not_counted_as_worked() -> None:
     leave = Timesheet(Id=3, StartTime=0, EndTime=3600, TotalTime=8.0, LeaveId=4)
     text = render_timesheet_list([leave], *resolve_timezone(None))
     assert "Total worked: 0.00h" in text and "[leave]" in text
+
+
+def test_deputy_metadata_is_dropped_at_every_depth() -> None:
+    area = {
+        "Id": 11,
+        "_DPMetaData": {"CreatorInfo": {"Photo": "https://example.com/p"}},
+        "EmployeeObject": {"Id": 101, "Email": "alex.rivera@example.com"},
+    }
+    for record in (
+        OperationalUnit.from_api(area),
+        Roster.from_api({"Id": 9001, "OperationalUnitObject": area}),
+    ):
+        text = to_json([record])
+        assert "example.com" not in text
+        assert "11" in text

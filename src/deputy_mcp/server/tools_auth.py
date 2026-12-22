@@ -61,14 +61,13 @@ def register(mcp: FastMCP[Any], get_client: Callable[[], DeputyClient]) -> None:
         try:
             with contextlib.redirect_stdout(sys.stderr):
                 tokens = await oauth.run_login_flow(config, open_browser=True)
-            store = resolve_token_store(config.token_store_path, config.oauth_client_id)
-            store.save(tokens)
-            client.use_tokens(tokens)
+            await client.sign_in(tokens)
         except DeputyError as exc:
             lines = [f"Deputy sign-in did not complete: {exc.message}"]
             if exc.hint:
                 lines.append(f"Hint: {exc.hint}")
             return redact("\n".join(lines))
+        store = resolve_token_store(config.token_store_path, config.oauth_client_id)
         expires = datetime.fromtimestamp(tokens.expires_at, tz=UTC)
         return (
             f"Signed in to Deputy ({tokens.base_url}). Token stored in {store.location}; "

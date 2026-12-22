@@ -222,6 +222,7 @@ class ReadsMixin:
             except DeputyPermissionError:
                 self.upcoming_shifts_only = True
                 return _filter_by_date(await self._my_roster(), start, end)
+            self.upcoming_shifts_only = False
             return _as_models(_as_own(records), Roster)
         return _filter_by_date(await self._my_roster(), start, end)
 
@@ -260,8 +261,9 @@ class ReadsMixin:
 
         * ``at`` — the ISO instant evaluated (UTC).
         * ``clocked_in`` — ``list[Timesheet]`` running at ``at``: still in progress and
-          started by then, or, for a past instant, ended after it. Empty for a future
-          instant, which nobody has clocked in for yet.
+          started by then, or, for a past instant, ended after it (leave and discarded
+          records are not work). Empty for a future instant, which nobody has clocked in
+          for yet.
         * ``rostered_now`` — ``list[Roster]`` whose window contains ``at``, are
           published (drafts excluded), and are not open/unassigned (who is
           *scheduled* to be on).
@@ -299,7 +301,11 @@ class ReadsMixin:
                 clocked_records = await query_all(self._http, "Timesheet", clocked_builder)
             if moment < current:
                 ended = await query_all(self._http, "Timesheet", ended_builder)
-                clocked_records += [rec for rec in ended if not rec.get("IsInProgress")]
+                clocked_records += [
+                    rec
+                    for rec in ended
+                    if not (rec.get("IsInProgress") or rec.get("Discarded") or rec.get("LeaveId"))
+                ]
 
             # The Published filter excludes draft shifts:
             # a drafted-but-unpublished shift is not really "scheduled on" right now.

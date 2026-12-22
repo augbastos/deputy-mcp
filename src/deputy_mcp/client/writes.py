@@ -326,7 +326,7 @@ class WritesMixin:
     async def _get_roster(self, roster_id: int) -> Roster:
         """Read a single roster by id, never from the cache: a claim decides on it."""
         data = await self._http.request("GET", f"/resource/Roster/{roster_id}")
-        return _as_model(data, Roster)
+        return Roster.from_api(data)
 
     async def _find_in_progress_timesheet(self) -> int:
         """Find the current user's single open (in-progress) timesheet id via ``/me``.
@@ -355,15 +355,16 @@ def _as_model(data: Any, model_cls: type[_ModelT]) -> _ModelT:
 
     Deputy write endpoints return the affected record as a JSON object; a few wrap it
     in a single-element list. Anything else (empty/None/non-dict) is surfaced as a
-    clear error rather than silently producing an empty model.
+    clear error rather than silently producing an empty model. So is a record that cannot
+    be read; either way Deputy has already accepted the write, and the error says so.
     """
     record = data[0] if isinstance(data, list) and data else data
-    if not isinstance(record, dict):
+    try:
+        return model_cls.from_api(record)
+    except DeputyError as exc:
         raise DeputyError(
-            f"Deputy returned an unexpected response for {model_cls.__name__}.",
-            hint="The write may still have applied; re-read to confirm.",
-        )
-    return model_cls.from_api(record)
+            exc.message, hint="The write may still have applied; re-read to confirm."
+        ) from exc
 
 
 def _aware(moment: datetime) -> datetime:
