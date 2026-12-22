@@ -101,6 +101,13 @@ async def test_my_timesheets_last_week(client: DeputyClient) -> None:
     assert all(isinstance(sheet, Timesheet) for sheet in sheets)
 
 
+async def test_my_unavailability_is_readable(client: DeputyClient) -> None:
+    """Deputy documents this response only as "object", so its real shape is checked here."""
+    today = date.today()
+    blocks = await client.get_my_unavailability(today, today + timedelta(days=90))
+    assert all(block.Id is not None and block.StartTime is not None for block in blocks)
+
+
 async def test_next_shift_self(client: DeputyClient) -> None:
     # Self next-shift is derived from /my/roster -> works at any access level.
     nxt = await client.next_shift()

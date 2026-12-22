@@ -27,7 +27,7 @@ __all__ = [
     "wire_write_api",
 ]
 
-#: The eleven read tools every server build must expose.
+#: The twelve read tools every server build must expose.
 READ_TOOL_NAMES: frozenset[str] = frozenset(
     {
         "deputy_whoami",
@@ -41,14 +41,16 @@ READ_TOOL_NAMES: frozenset[str] = frozenset(
         "deputy_next_shift",
         "deputy_get_my_timesheets",
         "deputy_get_my_colleagues",
+        "deputy_get_my_unavailability",
     }
 )
 
-#: The four write tools that appear ONLY when DEPUTY_ALLOW_WRITES is enabled.
+#: The five write tools that appear ONLY when DEPUTY_ALLOW_WRITES is enabled.
 WRITE_TOOL_NAMES: frozenset[str] = frozenset(
     {
         "deputy_claim_open_shift",
         "deputy_set_unavailability",
+        "deputy_remove_unavailability",
         "deputy_clock_in",
         "deputy_clock_out",
     }
@@ -101,6 +103,7 @@ def wire_read_api(
     router.get("/my/roster").mock(return_value=_ok(rosters))
     router.get("/my/timesheets").mock(return_value=_ok(timesheets))
     router.get("/my/colleague").mock(return_value=_ok(colleagues or []))
+    router.get(path__regex=r"/my/unavail/[\d-]+/[\d-]+$").mock(return_value=_ok([]))
     router.post("/resource/Company/QUERY").mock(return_value=_ok([company]))
     router.post("/resource/OperationalUnit/QUERY").mock(return_value=_ok(operational_units))
     router.post("/resource/Employee/QUERY").mock(return_value=_ok(employees))

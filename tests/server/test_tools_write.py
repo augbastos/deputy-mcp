@@ -40,12 +40,14 @@ def _wire(
     make_whoami: Any,
     make_company: Any,
     make_timesheet: Any,
+    *,
+    clocked_in: bool = True,
 ) -> None:
     """Wire the write endpoints (plus the reads a write path needs)."""
     wire_write_api(
         router,
         # clock_out reads the in-progress timesheet from /me's InProgressTS.
-        whoami=make_whoami(InProgressTS=8001),
+        whoami=make_whoami(InProgressTS=8001 if clocked_in else None),
         company=make_company(),
         unavailability={"Id": 777, "Type": 0},
         timesheet_started=make_timesheet(Id=8001, EndTime=None, IsInProgress=True, TotalTime=None),
@@ -236,7 +238,7 @@ async def test_clock_in(
     make_company: Any,
     make_timesheet: Any,
 ) -> None:
-    _wire(deputy_api, make_whoami, make_company, make_timesheet)
+    _wire(deputy_api, make_whoami, make_company, make_timesheet, clocked_in=False)
     server = create_server()
     async with Client(server) as client:
         result = await client.call_tool("deputy_clock_in", {"area_id": 11})
@@ -273,7 +275,7 @@ async def test_clock_in_json_format(
 ) -> None:
     import json
 
-    _wire(deputy_api, make_whoami, make_company, make_timesheet)
+    _wire(deputy_api, make_whoami, make_company, make_timesheet, clocked_in=False)
     server = create_server()
     async with Client(server) as client:
         result = await client.call_tool(
@@ -328,3 +330,109 @@ async def test_set_unavailability_refuses_a_time_without_an_offset(
         text = tool_text(await client.call_tool("deputy_set_unavailability", args))
     assert field in text and "offset" in text and "+01:00" in text
     assert not any(call.request.url.path.endswith("/unavail") for call in deputy_api.calls)
+
+
+# --------------------------------------------------------------------------- #
+# Removing unavailability: confirmed by the user, then read back
+# --------------------------------------------------------------------------- #
+def _wire_blocks(router: respx.MockRouter, make_company: Any, block: dict[str, Any]) -> respx.Route:
+    """One block that is listed until it is deleted; returns the DELETE route."""
+    delete = router.delete(f"/my/unavail/{block['Id']}").mock(
+        return_value=httpx.Response(200, json={})
+    )
+    router.get(path__regex=r"/my/unavail/[\d-]+/[\d-]+$").mock(
+        side_effect=lambda _request: httpx.Response(200, json=[] if delete.called else [block])
+    )
+    router.get("/me").mock(return_value=httpx.Response(200, json={"EmployeeId": 101}))
+    router.post("/resource/Company/QUERY").mock(
+        return_value=httpx.Response(200, json=[make_company()])
+    )
+    return delete
+
+
+@_ERAS
+async def test_remove_unavailability_runs_only_after_the_user_approves(
+    mode: str,
+    writes_env: dict[str, str],
+    deputy_api: respx.MockRouter,
+    make_company: Any,
+    make_unavailability: Any,
+) -> None:
+    delete = _wire_blocks(deputy_api, make_company, make_unavailability(Type=1, Schedule=55))
+    prompts: list[str] = []
+
+    async def approve(message: str, response_type: Any, params: Any, context: Any) -> Any:
+        prompts.append(message)
+        return {"value": True}
+
+    async with Client(create_server(), mode=mode, elicitation_handler=approve) as client:
+        listed = tool_text(await client.call_tool("deputy_get_my_unavailability", {}))
+        text = tool_text(
+            await client.call_tool("deputy_remove_unavailability", {"unavailability_id": 242})
+        )
+    assert "2021-01-01 09:00 - 2021-01-01 17:00 | Exam **[repeats]** (id 242)" in listed
+    assert "Unavailability 242 removed" in text
+    assert delete.call_count == 1
+    assert len(prompts) == 1
+    for part in ("#242", "2021-01-01 09:00", "Exam", "other dates too"):
+        assert part in prompts[0]
+
+
+@_ERAS
+async def test_declined_removal_changes_nothing(
+    mode: str,
+    writes_env: dict[str, str],
+    deputy_api: respx.MockRouter,
+    make_company: Any,
+    make_unavailability: Any,
+) -> None:
+    delete = _wire_blocks(deputy_api, make_company, make_unavailability())
+    async with Client(create_server(), mode=mode, elicitation_handler=_decline) as client:
+        result = await client.call_tool(
+            "deputy_remove_unavailability", {"unavailability_id": 242, "response_format": "json"}
+        )
+    assert json.loads(tool_text(result)) == {
+        "unavailability_id": 242,
+        "removed": False,
+        "reason": "declined",
+        "dates_left": None,
+    }
+    assert not delete.called
+
+
+async def test_client_without_elicitation_cannot_remove_unavailability(
+    writes_env: dict[str, str],
+    deputy_api: respx.MockRouter,
+    make_company: Any,
+    make_unavailability: Any,
+) -> None:
+    delete = _wire_blocks(deputy_api, make_company, make_unavailability())
+    async with Client(create_server(), mode="legacy") as client:
+        text = tool_text(
+            await client.call_tool("deputy_remove_unavailability", {"unavailability_id": 242})
+        )
+    assert "was not removed" in text and "does not support elicitation" in text
+    assert not delete.called
+
+
+async def test_only_the_removal_tool_is_marked_destructive(writes_env: dict[str, str]) -> None:
+    async with Client(create_server()) as client:
+        tools = {tool.name: tool.annotations for tool in await client.list_tools()}
+    destructive = {name for name in WRITE_TOOL_NAMES if tools[name].destructive_hint}
+    assert destructive == {"deputy_remove_unavailability"}
+
+
+async def test_second_clock_in_is_refused_with_the_start_time(
+    writes_env: dict[str, str],
+    deputy_api: respx.MockRouter,
+    make_whoami: Any,
+    make_company: Any,
+    make_timesheet: Any,
+) -> None:
+    _wire(deputy_api, make_whoami, make_company, make_timesheet)
+    running = make_timesheet(Id=8001, EndTime=None, StartTimeLocalized="2021-01-01T09:02:00+00:00")
+    deputy_api.get("/my/timesheets").mock(return_value=httpx.Response(200, json=[running]))
+    async with Client(create_server()) as client:
+        text = tool_text(await client.call_tool("deputy_clock_in", {"area_id": 11}))
+    assert "already clocked in since 2021-01-01 09:02" in text
+    assert not [c for c in deputy_api.calls if c.request.url.path.endswith("/timesheet/start")]

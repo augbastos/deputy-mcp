@@ -13,6 +13,9 @@ not:
 - **Everything listed as unreleased in the changelog.**
 - **Employee names on manager reads.** They come from the `EmployeeObject` association,
   Deputy's documented example; the live suite probes it when run with a manager token.
+- **Listing and removing unavailability.** Deputy documents the `/my/unavail` answers only
+  as "object". An answer in another form is reported as an error, and a removal is read
+  back; the live suite probes the list.
 - **OAuth refresh.** 0.2.0 moved refreshes to the install-scoped token endpoint Deputy
   documents. The next live run should confirm a full 24-hour refresh and rotation cycle.
 - **Rate limits and error bodies.** Deputy documents neither. Retry and backoff are

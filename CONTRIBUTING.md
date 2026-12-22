@@ -49,6 +49,7 @@ src/deputy_mcp/
   oauth.py             OAuth 2.0 authorization-code login with a loopback redirect
   render.py            markdown/JSON rendering shared by the server and the CLI
   cli.py               `deputy-mcp` entry point: serve, read commands, login/logout
+  doctor.py            the setup checks behind `deputy-mcp doctor`
 
   client/              Deputy API client, no MCP imports
     http.py            transport: auth header, idempotency-gated retries, cache, refresh
@@ -127,7 +128,7 @@ in `server/`.
    records that carry contact details.
 
 4. **Decide whether a write needs confirmation.** Use `server/_confirm.confirm()` for an
-   action that bypasses a Deputy approval step or acts on other people; say in the
+   action that bypasses a Deputy approval step, deletes, or acts on other people; say in the
    module docstring why a new write does or does not prompt.
 
 5. **Test it**, including a line in `tests/server/test_agent_evals.py` if the tool is a

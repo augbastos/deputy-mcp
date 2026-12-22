@@ -21,6 +21,7 @@ employee account.
 - "How many hours did I work last week?"
 - "Who's on shift right now?" *(manager access)*
 - "Clock me in." *(writes enabled)*
+- "I can't work next Friday." *(writes enabled)*
 - "Take the open shift on Saturday." *(writes enabled; asks you to confirm first)*
 
 ## Requirements
@@ -97,19 +98,22 @@ All settings are listed in [`.env.example`](.env.example).
 
 - **Your data** (any account): `deputy_whoami`, `deputy_get_my_roster`,
   `deputy_next_shift`, `deputy_get_my_timesheets`, `deputy_get_my_colleagues`,
-  `deputy_get_my_calendar_url`, `deputy_get_areas`
+  `deputy_get_my_unavailability`, `deputy_get_my_calendar_url`, `deputy_get_areas`
 - **Team** (manager access): `deputy_get_team_roster`, `deputy_who_is_working`,
   `deputy_get_employee_info`, `deputy_search_shifts`
 - **Sign-in** (OAuth credentials set): `deputy_login`
 - **Actions** (only with `DEPUTY_ALLOW_WRITES=true`): `deputy_clock_in`,
-  `deputy_clock_out`, `deputy_set_unavailability`,
+  `deputy_clock_out`, `deputy_set_unavailability`, `deputy_remove_unavailability`,
   `deputy_claim_open_shift`
 
 ## Safe by default
 
 - **Read-only** unless you set `DEPUTY_ALLOW_WRITES=true`; until then the action tools
   don't exist for the agent.
-- **You confirm** before a shift is claimed, since that skips Deputy's approval step.
+- **You confirm** before a shift is claimed, since that skips Deputy's approval step, and
+  before an unavailability block is removed.
+- **One timesheet at a time**: asking to clock in while already on the clock is refused,
+  with the start time when Deputy gives it.
 - **No guessing**: if a name matches several people, you get the list, not the first one.
 - **Credential protection**: by default, tokens go only to `https://*.deputy.com`
   and OAuth tokens live in your OS keychain; errors are scrubbed of secrets before
@@ -122,6 +126,7 @@ the MCP server (stdio by default; local HTTP is described in the
 [design notes](docs/DESIGN.md#local-http-transport)).
 
 ```bash
+deputy-mcp doctor            # check the setup and say what to fix
 deputy-mcp whoami            # who the credentials belong to
 deputy-mcp roster [--team]   # your roster, or everyone's with manager access
 deputy-mcp next [--employee NAME_OR_ID]

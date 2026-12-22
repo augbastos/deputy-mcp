@@ -1,6 +1,6 @@
 """MCP write tools for Deputy (opt-in, gated behind ``DEPUTY_ALLOW_WRITES``).
 
-This module registers the four *mutating* tools. It is imported and wired by
+This module registers the five *mutating* tools. It is imported and wired by
 :mod:`deputy_mcp.server.app` **only when** ``config.allow_writes`` is true, so the
 write tools are entirely invisible to a client when writes are disabled -- the
 safest default for a workforce system a language model can drive.
@@ -13,20 +13,21 @@ is never returned to the model: any :class:`~deputy_mcp.client.errors.DeputyErro
 becomes a short, actionable string.
 
 Tool annotations (MCP hints): ``readOnlyHint=false`` (they change state),
-``destructiveHint=false`` (they create/assign, never delete), ``idempotentHint=false``
-(calling twice is not a no-op -- e.g. two clock-ins), and ``openWorldHint=true`` (they
-reach an external system, the Deputy install).
+``destructiveHint=false`` except for ``deputy_remove_unavailability``, the one that
+deletes, ``idempotentHint=false`` (calling twice is not a no-op), and
+``openWorldHint=true`` (they reach an external system, the Deputy install).
 
-Only ``deputy_claim_open_shift`` asks the user to confirm through MCP elicitation
-(:mod:`deputy_mcp.server._confirm`), because it is the one action that skips a Deputy
-approval step. Clock in/out and unavailability act on the user's own record and are
-routine, so an extra prompt there would add friction without adding protection.
+Two tools ask the user to confirm through MCP elicitation
+(:mod:`deputy_mcp.server._confirm`): ``deputy_claim_open_shift``, which skips a Deputy
+approval step, and ``deputy_remove_unavailability``, which cannot be undone. Clock in/out
+and setting unavailability act on the user's own record and are routine, so an extra
+prompt there would add friction without adding protection.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import datetime
+from datetime import datetime, tzinfo
 from typing import TYPE_CHECKING, Annotated, Any
 
 from fastmcp import Context
@@ -44,6 +45,7 @@ if TYPE_CHECKING:
     from mcp.types import ToolAnnotations
 
     from deputy_mcp.client import DeputyClient
+    from deputy_mcp.client.models import Unavailability
 
 __all__ = ["register"]
 
@@ -55,21 +57,21 @@ ClientProvider = Callable[[], "DeputyClient"]
 # --------------------------------------------------------------------------- #
 # Registration
 # --------------------------------------------------------------------------- #
-def _write_annotations(title: str) -> ToolAnnotations:
+def _write_annotations(title: str, *, destructive: bool = False) -> ToolAnnotations:
     """MCP behaviour hints shared by every write tool (see the module docstring)."""
     from mcp.types import ToolAnnotations
 
     return ToolAnnotations(
         title=title,
         read_only_hint=False,
-        destructive_hint=False,
+        destructive_hint=destructive,
         idempotent_hint=False,
         open_world_hint=True,
     )
 
 
 def register(mcp: FastMCP[Any], get_client: ClientProvider) -> None:
-    """Register the four Deputy write tools on ``mcp``.
+    """Register the five Deputy write tools on ``mcp``.
 
     Called by :func:`deputy_mcp.server.app.create_server` **only** when
     ``DEPUTY_ALLOW_WRITES`` is enabled, so absence of these tools is itself the
@@ -185,7 +187,8 @@ def register(mcp: FastMCP[Any], get_client: ClientProvider) -> None:
         user's shifts show it (deputy_get_my_roster), or ask the user. The end must be
         strictly after the start.
 
-        When NOT to use: to view your schedule (use deputy_get_my_roster), to give
+        When NOT to use: to see or undo a block (use deputy_get_my_unavailability,
+        deputy_remove_unavailability), to give
         away one shift you are already rostered on (use
         the Deputy app), or to request leave (not modelled here) -- this
         blocks your availability for the whole window.
@@ -226,6 +229,60 @@ def register(mcp: FastMCP[Any], get_client: ClientProvider) -> None:
         return render(data, lambda: _md_unavail(data), response_format)
 
     @mcp.tool(
+        name="deputy_remove_unavailability",
+        annotations=_write_annotations("Remove unavailability", destructive=True),
+    )
+    async def deputy_remove_unavailability(
+        unavailability_id: Annotated[
+            int,
+            Field(description="Id of the block, from deputy_get_my_unavailability.", gt=0),
+        ],
+        ctx: Context,
+        response_format: Annotated[ResponseFormat, _FORMAT_FIELD] = "markdown",
+    ) -> str | InputRequiredResult:
+        """Remove one of the signed-in user's unavailability blocks, after they confirm it.
+
+        Shows the block to the user and asks them to approve through the MCP client
+        (elicitation); nothing changes unless they accept, and clients without elicitation
+        support cannot remove blocks. Covers blocks from the last month to a year ahead.
+        For a repeating block, the answer says how many of its dates are still blocked,
+        because Deputy does not document whether one date or all of them go.
+
+        When NOT to use: to find the id (use deputy_get_my_unavailability), or to add a
+        block (use deputy_set_unavailability). Leave is cancelled in the Deputy app.
+
+        Returns markdown (a confirmation, or why nothing was removed) or, with
+        response_format="json", the object ``{"unavailability_id", "removed", "reason",
+        "dates_left"}``.
+        """
+        data: dict[str, Any] = {
+            "unavailability_id": unavailability_id,
+            "removed": False,
+            "reason": None,
+            "dates_left": None,
+        }
+        try:
+            client = get_client()
+            block = await client.find_my_unavailability(unavailability_id)
+            tz, tz_label = await resolve_client_timezone(client)
+            decision = await confirm(
+                ctx,
+                _remove_prompt(block, tz, tz_label),
+                action_id=f"remove-unavailability:{unavailability_id}",
+            )
+            if not isinstance(decision, str):
+                return decision  # 2026-07-28: the client asks the user and calls again
+            if decision != "approved":
+                data["reason"] = decision
+                return render(data, lambda: _md_not_removed(data), response_format)
+            left = await client.remove_unavailability(unavailability_id)
+        except DeputyError as exc:
+            return _format_error(exc)
+        data["removed"] = True
+        data["dates_left"] = len(left)
+        return render(data, lambda: _md_removed(data), response_format)
+
+    @mcp.tool(
         name="deputy_clock_in",
         annotations=_write_annotations("Clock in"),
     )
@@ -247,8 +304,8 @@ def register(mcp: FastMCP[Any], get_client: ClientProvider) -> None:
         Starts an unscheduled timesheet against the given area, now. If ``area_id`` is
         omitted it is auto-resolved **only** when exactly one rosterable area exists;
         otherwise the tool returns an error asking for one (clocking into the wrong
-        location is a real hazard). No roster is required. Calling it twice starts two
-        timesheets, so check deputy_whoami ("Clocked in now") first when unsure.
+        location is a real hazard). No roster is required. A user who is already clocked
+        in is told since when, and no second timesheet is started.
 
         When NOT to use: to record a past shift after the fact (use a full-timesheet
         edit in Deputy), or to end a shift (use deputy_clock_out).
@@ -358,6 +415,43 @@ def _md_not_claimed(data: dict[str, Any]) -> str:
             "elicitation, so it cannot ask you. Claim the shift in Deputy instead."
         )
     return f"**Open shift {data['shift_id']} was not claimed** -- the request was declined."
+
+
+def _remove_prompt(block: Unavailability, tz: tzinfo, tz_label: str) -> str:
+    """The question the user approves before one of their blocks is removed."""
+    start = fmt_record_time(block.StartTime, block.StartTimeLocalized, tz)
+    end = fmt_record_time(block.EndTime, block.EndTimeLocalized, tz)
+    comment = f', "{block.Comment}"' if block.Comment else ""
+    question = (
+        f"Remove your unavailability #{block.Id} ({start} to {end}, "
+        f"{record_time_label([block], tz_label)}{comment})? You can then be given shifts at "
+        "that time."
+    )
+    if block.Type == 1:
+        question += " It repeats, and Deputy may remove its other dates too."
+    return question
+
+
+def _md_not_removed(data: dict[str, Any]) -> str:
+    """Explanation when the user did not approve, or could not be asked."""
+    block = f"**Unavailability {data['unavailability_id']} was not removed**"
+    if data.get("reason") == "unsupported":
+        return (
+            f"{block}\n\nRemoving needs your confirmation, but this MCP client does not "
+            "support elicitation, so it cannot ask you. Remove it in Deputy instead."
+        )
+    return f"{block} -- the request was declined."
+
+
+def _md_removed(data: dict[str, Any]) -> str:
+    """Confirmation for a removed block, read back from Deputy."""
+    text = f"**Unavailability {data['unavailability_id']} removed.**"
+    if data.get("dates_left"):
+        text += (
+            f"\n\n{data['dates_left']} other date(s) of the same repeating block are still "
+            "blocked in the coming year."
+        )
+    return text
 
 
 def _md_unavail(data: dict[str, Any]) -> str:

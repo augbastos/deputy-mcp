@@ -19,7 +19,8 @@ Only the latest commit on `main` receives security fixes.
 
 In scope: anything that lets Deputy MCP disclose a credential or personal data, send a
 credential to a host other than the user's Deputy install, perform a write without the
-operator's opt-in, or bypass the confirmation required for open-shift claims.
+operator's opt-in, or bypass the confirmation required for open-shift claims
+and for removing unavailability.
 
 Out of scope: vulnerabilities in Deputy itself (report those to Deputy) or in an MCP
 client, and attacks by code already running as the user, which can read the keychain

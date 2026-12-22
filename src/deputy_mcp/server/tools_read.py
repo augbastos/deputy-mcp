@@ -56,6 +56,7 @@ from deputy_mcp.server.formatting import (
     render_next_shift,
     render_roster_list,
     render_timesheet_list,
+    render_unavailability_list,
     render_who_is_working,
     render_whoami,
     render_whoami_ical,
@@ -616,6 +617,38 @@ def _register_api_tools(
             return render(
                 timesheets,
                 lambda: render_timesheet_list(timesheets, tz, label, title=title, areas=areas),
+                response_format,
+            )
+        except DeputyError as exc:
+            return format_error(exc)
+
+    @mcp.tool(name="deputy_get_my_unavailability", annotations=read_only("My unavailability"))
+    async def deputy_get_my_unavailability(
+        start_date: Annotated[str | None, Field(description="Start date (ISO).")] = None,
+        end_date: Annotated[str | None, Field(description="End date (ISO).")] = None,
+        response_format: Annotated[ResponseFormat, _FORMAT_FIELD] = "markdown",
+    ) -> str:
+        """List the times the signed-in user has marked as unavailable for work.
+
+        Defaults to today through the next 90 days. Each block shows its id and whether it
+        is part of a repeating one. Works at any Deputy access level.
+
+        When NOT to use: for the shifts the user does work (use deputy_get_my_roster).
+        Approved leave is a separate record in Deputy and is not listed here.
+
+        Returns markdown (one line per block) or, with response_format="json", a list of
+        Unavailability records.
+        """
+        client = get_client()
+        try:
+            start = parse_date(start_date, today())
+            end = parse_date(end_date, start + timedelta(days=90))
+            blocks = await client.get_my_unavailability(start, end)
+            tz, label = await resolve_client_timezone(client)
+            title = f"My unavailability ({start.isoformat()} to {end.isoformat()})"
+            return render(
+                blocks,
+                lambda: render_unavailability_list(blocks, tz, label, title=title),
                 response_format,
             )
         except DeputyError as exc:

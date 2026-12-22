@@ -117,6 +117,7 @@ class DeputyClient(ReadsMixin, WritesMixin):
         self._config = config
         self._transport: DeputyHTTP | None = None
         self._ical_source: IcalRosterSource | None = None
+        self._clock_in_lock = asyncio.Lock()
         if config.auth_kind == "static":
             self._http = DeputyHTTP(config)
         elif config.auth_kind == "oauth":

@@ -47,7 +47,12 @@ _MANAGER_TOOLS = frozenset(
 )
 #: Tools whose whole point is the signed-in user's own data.
 _SELF_SERVICE_TOOLS = frozenset(
-    {"deputy_get_my_roster", "deputy_next_shift", "deputy_get_my_timesheets"}
+    {
+        "deputy_get_my_roster",
+        "deputy_next_shift",
+        "deputy_get_my_timesheets",
+        "deputy_get_my_unavailability",
+    }
 )
 
 
@@ -82,6 +87,7 @@ def api(
     deputy_api.get("/my/roster").mock(return_value=_ok([upcoming]))
     deputy_api.get("/my/timesheets").mock(return_value=_ok([make_timesheet()]))
     deputy_api.get("/my/colleague").mock(return_value=_ok([]))
+    deputy_api.get(path__regex=r"/my/unavail/[\d-]+/[\d-]+$").mock(return_value=_ok([]))
     deputy_api.post("/resource/Employee/QUERY").mock(return_value=_ok(sample_employees))
     deputy_api.post("/resource/Roster/QUERY").mock(return_value=_ok([make_roster()]))
     deputy_api.post("/resource/Timesheet/QUERY").mock(return_value=_ok([make_timesheet()]))
@@ -184,6 +190,7 @@ _READ_CALLS: list[tuple[str, dict[str, Any]]] = [
     ("deputy_get_areas", {}),
     ("deputy_get_my_timesheets", {"start_date": "2020-01-01"}),
     ("deputy_get_my_colleagues", {"same_workplace_only": False}),
+    ("deputy_get_my_unavailability", {}),
 ]
 
 

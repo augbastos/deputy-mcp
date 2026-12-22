@@ -10,6 +10,8 @@ Two roles share one entry point:
   ``areas``, ``next``) reuse :class:`~deputy_mcp.client.DeputyClient` directly via
   :func:`asyncio.run`. ``--json`` emits the raw API objects; otherwise a human
   rendering is printed.
+* ``doctor`` checks the setup step by step (:mod:`deputy_mcp.doctor`) and exits 1 when a
+  step fails.
 * ``login`` runs the OAuth 2.0 loopback flow (for an employee who cannot mint a
   permanent API token), persisting the resulting access/refresh tokens to the OS
   keychain (or the file named by ``DEPUTY_TOKEN_STORE``); ``logout`` removes them.
@@ -127,6 +129,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--employee",
         metavar="NAME_OR_ID",
         help="Employee name or id (defaults to you).",
+    )
+
+    sub.add_parser(
+        "doctor", parents=[common], help="Check the setup and say what to fix (read-only)."
     )
 
     p_login = sub.add_parser(
@@ -289,6 +295,21 @@ async def _cmd_next(client: DeputyClient, args: argparse.Namespace) -> None:
         return
     tz, label = resolve_timezone(None)
     print(render_next_shift(shift, tz, label))
+
+
+def _cmd_doctor(as_json: bool) -> int:
+    """Print the setup checks; exit 1 when one failed."""
+    from deputy_mcp.doctor import run_checks
+
+    checks = asyncio.run(run_checks())
+    failed = any(check.status == "fail" for check in checks)
+    if as_json:
+        _emit_json([check._asdict() for check in checks])
+        return int(failed)
+    for check in checks:
+        print(f"[{check.status}] {check.name}: {check.detail}")
+    print("Not ready: fix what is marked [fail], then run this again." if failed else "Ready.")
+    return int(failed)
 
 
 async def _run_command(command: str, args: argparse.Namespace) -> None:
@@ -459,6 +480,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     # Redirected output on Windows uses the legacy code page, which lacks many letters.
     if isinstance(sys.stdout, io.TextIOWrapper):
         sys.stdout.reconfigure(errors="replace")
+    if command == "doctor":
+        return _cmd_doctor(args.as_json)
     try:
         asyncio.run(_run_command(command, args))
     except DeputyError as exc:

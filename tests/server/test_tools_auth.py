@@ -91,7 +91,8 @@ async def test_login_switches_the_running_server_to_the_new_account(
 
     def me(request: httpx.Request) -> httpx.Response:
         employee_id, name = people[request.headers["Authorization"]]
-        return httpx.Response(200, json={"EmployeeId": employee_id, "Name": name})
+        record = {"EmployeeId": employee_id, "Name": name, "InProgressTS": None}
+        return httpx.Response(200, json=record)
 
     monkeypatch.setattr(oauth, "run_login_flow", fake_flow)
     with respx.mock(base_url=f"{_ORIGIN}/api/v1", assert_all_called=False) as router:

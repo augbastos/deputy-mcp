@@ -11,7 +11,8 @@ Fixtures provided for the whole suite:
 * ``deputy_env`` / ``config`` / ``make_config`` — environment + parsed configuration.
 * ``deputy_api`` — a respx router bound to the fictional install's ``/api/v1`` base.
 * ``make_employee`` / ``make_roster`` / ``make_timesheet`` / ``make_operational_unit``
-  / ``make_company`` / ``make_contact`` / ``make_whoami`` — payload factories.
+  / ``make_company`` / ``make_contact`` / ``make_whoami`` / ``make_unavailability`` —
+  payload factories.
 * ``sample_employees`` — Alex, Sam and Jo as a list of employee payloads.
 * ``load_fixture`` / ``fixtures_dir`` — read the JSON files under ``tests/fixtures``.
 """
@@ -293,6 +294,29 @@ def make_roster() -> Callable[..., dict[str, Any]]:
 
 
 @pytest.fixture
+def make_unavailability() -> Callable[..., dict[str, Any]]:
+    """Factory for an ``EmployeeAvailability`` payload (a one-off block, 09:00-17:00 UTC)."""
+
+    def _make(**overrides: Any) -> dict[str, Any]:
+        base: dict[str, Any] = {
+            "Id": 242,
+            "Employee": 101,
+            "Type": 0,
+            "StartTime": 1609491600,
+            "EndTime": 1609520400,
+            "StartTimeLocalized": "2021-01-01T09:00:00+00:00",
+            "EndTimeLocalized": "2021-01-01T17:00:00+00:00",
+            "Date": "2021-01-01T00:00:00+00:00",
+            "Comment": "Exam",
+            "Schedule": 0,
+        }
+        base.update(overrides)
+        return base
+
+    return _make
+
+
+@pytest.fixture
 def make_timesheet() -> Callable[..., dict[str, Any]]:
     """Factory for a ``Timesheet`` payload.
 
@@ -405,6 +429,7 @@ def make_whoami() -> Callable[..., dict[str, Any]]:
             "Name": "Alex Rivera",
             "Company": 1,
             "CompanyName": "Cloud Nine Cafe",
+            "InProgressTS": None,
             "Permissions": {},
         }
         base.update(overrides)

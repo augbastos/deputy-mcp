@@ -40,12 +40,12 @@ what a model needs: descriptions, validation, rendering, confirmation.
 
 **Write tools are absent, not disabled.** A tool a model can list is a tool it may try.
 With writes off the tools are never registered, and the client's own gate refuses a
-write even if the MCP layer were bypassed. With writes on, the one action that bypasses
-a Deputy approval flow needs explicit human confirmation, implemented with MCP
-elicitation on both protocol eras: `ctx.elicit()` on handshake connections, and an
-`InputRequiredResult` whose approval is bound to the exact shift through FastMCP's
+write even if the MCP layer were bypassed. With writes on, the action that bypasses
+a Deputy approval flow and the one that deletes need explicit human confirmation,
+implemented with MCP elicitation on both protocol eras: `ctx.elicit()` on handshake connections, and an
+`InputRequiredResult` whose approval is bound to the exact record through FastMCP's
 sealed `request_state` on `2026-07-28`. Routine self-service writes (clock in/out,
-unavailability) deliberately do not prompt: friction without protection trains people
+setting unavailability) deliberately do not prompt: friction without protection trains people
 to click "yes".
 
 **Retries follow idempotency, not status codes.** GETs and Deputy's read-only QUERY
@@ -107,6 +107,7 @@ mode they are local when the event names its timezone, otherwise UTC.
 | `deputy_next_shift` | `employee` (omit for yourself) | any, iCal; manager for others |
 | `deputy_get_my_timesheets` | `start_date`, `end_date` | any |
 | `deputy_get_my_colleagues` | `same_workplace_only` | any; no contact details |
+| `deputy_get_my_unavailability` | `start_date`, `end_date` | any |
 | `deputy_get_my_calendar_url` | — | any, iCal |
 | `deputy_get_areas` | — | any (lists your own areas without manager access) |
 | `deputy_get_team_roster` | `date` or `start_date`/`end_date`, `area_id` | manager |
@@ -122,11 +123,14 @@ In iCal mode only the four tools marked *iCal* are registered.
 |---|---|---|
 | `deputy_claim_open_shift` | `shift_id` | Asks the user to confirm, then assigns the open shift to them |
 | `deputy_set_unavailability` | `start`, `end`, `reason`, `repeat` (RRULE) | Records a one-off or recurring block; both times need a UTC offset |
-| `deputy_clock_in` | `area_id` | Starts a timesheet now |
+| `deputy_remove_unavailability` | `unavailability_id` | Asks the user to confirm, removes the block and reads the list back |
+| `deputy_clock_in` | `area_id` | Starts a timesheet now; refused when one is already running |
 | `deputy_clock_out` | `mealbreak_minutes` | Ends your running timesheet |
 
-Write tools are annotated `readOnlyHint=false`, `destructiveHint=false`,
-`idempotentHint=false`, so clients can treat them accordingly. None deletes anything.
+Write tools are annotated `readOnlyHint=false` and `idempotentHint=false`, so clients can
+treat them accordingly. Only `deputy_remove_unavailability` deletes, and it alone carries
+`destructiveHint=true`. Deputy does not document whether removing one date of a repeating
+block removes the others, so the answer says how many upcoming dates are still blocked.
 
 ### Resources and prompts
 
@@ -229,6 +233,7 @@ when using `--allow-remote`.
 The same client ships as a command-line tool:
 
 ```bash
+deputy-mcp doctor            # check the setup and say what to fix
 deputy-mcp whoami            # who the credentials belong to
 deputy-mcp roster [--team]   # your roster, or everyone's with manager access
 deputy-mcp next [--employee NAME_OR_ID]
@@ -237,6 +242,10 @@ deputy-mcp login [--no-browser] | logout
 ```
 
 Add `--json` for machine output. With no subcommand, `deputy-mcp` starts the MCP server.
+
+`doctor` follows the path of a real request: settings, sign-in, Deputy's answer, and what
+the account may read. It changes nothing in Deputy, prints no credential, and exits 1 when a step
+fails. Run it with the same `DEPUTY_*` values the MCP client passes to the server.
 
 ## Using the client from Python
 

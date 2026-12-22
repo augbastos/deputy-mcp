@@ -3,6 +3,7 @@
 import json
 from typing import Any
 
+import httpx
 import pytest
 import respx
 from fastmcp import Client
@@ -52,8 +53,15 @@ async def test_write_confirmations(
         timesheet_ended=record,
         in_progress_timesheet={**record, "IsInProgress": True},
     )
+    clocked_in = False
+
+    def me(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=make_whoami(InProgressTS=8001 if clocked_in else None))
+
+    deputy_api.get("/me").mock(side_effect=me)
     async with Client(create_server()) as client:
         started = tool_text(await client.call_tool("deputy_clock_in", {"area_id": 11}))
+        clocked_in = True
         ended = tool_text(await client.call_tool("deputy_clock_out", {}))
         unavail = tool_text(
             await client.call_tool(

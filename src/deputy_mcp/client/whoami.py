@@ -25,6 +25,7 @@ __all__ = [
     "whoami_company_name",
     "whoami_display_name",
     "whoami_is_clocked_in",
+    "whoami_is_off_the_clock",
 ]
 
 #: WhoAmI keys, in priority order, that may carry the caller's Employee.Id.
@@ -122,3 +123,13 @@ def in_progress_timesheet_id(who: WhoAmI) -> int | None:
 def whoami_is_clocked_in(who: WhoAmI) -> bool:
     """Return whether the caller currently has an in-progress (running) timesheet."""
     return in_progress_timesheet_id(who) is not None
+
+
+def whoami_is_off_the_clock(who: WhoAmI) -> bool:
+    """Return whether Deputy says there is no running timesheet.
+
+    Not the opposite of :func:`whoami_is_clocked_in`: when ``InProgressTS`` is missing or in
+    an unknown shape, both are false, because the answer does not say.
+    """
+    extra = who.model_extra or {}
+    return "InProgressTS" in extra and extra["InProgressTS"] in (None, False, 0, "", "0", [], {})
