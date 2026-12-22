@@ -7,15 +7,14 @@ What Deputy MCP may do next. Nothing here ships today; for current behaviour see
 ## Validation gaps to close first
 
 The self-service reads, OAuth login, employee-level permission handling, manager reads
-and write tools had been exercised against a live Deputy install as of 0.4.x. These have
-not:
+and write tools had been exercised against a live Deputy install as of 0.4.x, and most of
+the unreleased changes in December 2026 with a manager's API token. These have not:
 
-- **Everything listed as unreleased in the changelog.**
-- **Employee names on manager reads.** They come from the `EmployeeObject` association,
-  Deputy's documented example; the live suite probes it when run with a manager token.
-- **Listing and removing unavailability.** Deputy documents the `/my/unavail` answers only
-  as "object". An answer in another form is reported as an error, and a removal is read
-  back; the live suite probes the list.
+- **The unreleased changes to claiming a shift, browser sign-in and calendar feeds.**
+- **The unreleased changes with a plain employee's access,** and a clock-out long enough for
+  Deputy to keep the timesheet.
+- **Removing a repeating unavailability block that has past dates.** Deputy removes every
+  coming date together; what it does to the past ones was not seen.
 - **OAuth refresh.** 0.2.0 moved refreshes to the install-scoped token endpoint Deputy
   documents. The next live run should confirm a full 24-hour refresh and rotation cycle.
 - **Rate limits and error bodies.** Deputy documents neither. Retry and backoff are

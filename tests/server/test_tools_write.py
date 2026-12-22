@@ -358,7 +358,7 @@ async def test_remove_unavailability_runs_only_after_the_user_approves(
     make_company: Any,
     make_unavailability: Any,
 ) -> None:
-    delete = _wire_blocks(deputy_api, make_company, make_unavailability(Type=1, Schedule=55))
+    delete = _wire_blocks(deputy_api, make_company, make_unavailability(Type=2, Schedule=55))
     prompts: list[str] = []
 
     async def approve(message: str, response_type: Any, params: Any, context: Any) -> Any:
@@ -371,10 +371,10 @@ async def test_remove_unavailability_runs_only_after_the_user_approves(
             await client.call_tool("deputy_remove_unavailability", {"unavailability_id": 242})
         )
     assert "2021-01-01 09:00 - 2021-01-01 17:00 | Exam **[repeats]** (id 242)" in listed
-    assert "Unavailability 242 removed" in text
+    assert "Unavailability 242 removed" in text and "none of its coming dates" in text
     assert delete.call_count == 1
     assert len(prompts) == 1
-    for part in ("#242", "2021-01-01 09:00", "Exam", "other dates too"):
+    for part in ("EVERY date", "#242", "2021-01-01 09:00", "Exam"):
         assert part in prompts[0]
 
 
@@ -393,6 +393,7 @@ async def test_declined_removal_changes_nothing(
         )
     assert json.loads(tool_text(result)) == {
         "unavailability_id": 242,
+        "repeating": False,
         "removed": False,
         "reason": "declined",
         "dates_left": None,

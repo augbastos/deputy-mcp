@@ -404,7 +404,7 @@ def render_unavailability_list(
             block.StartTime, block.StartTimeLocalized, tz, fallback_label=fallback
         )
         end = fmt_record_time(block.EndTime, block.EndTimeLocalized, tz, fallback_label=fallback)
-        repeats = " **[repeats]**" if block.Type == 1 else ""
+        repeats = " **[repeats]**" if block.repeats else ""
         comment = f" | {block.Comment}" if block.Comment else ""
         lines.append(f"- {start} - {end}{comment}{repeats} (id {block.Id})")
     return "\n".join(lines)

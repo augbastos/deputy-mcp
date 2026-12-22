@@ -45,9 +45,11 @@ def test_roster_timestamps_are_utc_aware(
 def test_timesheet_in_progress_has_no_end(
     make_timesheet: Callable[..., dict[str, Any]],
 ) -> None:
-    ts = Timesheet.model_validate(make_timesheet(EndTime=None, IsInProgress=True))
+    # A live install sends a placeholder: an end one hour after the start, 1.00 hours.
+    ts = Timesheet.model_validate(make_timesheet(IsInProgress=True, TotalTime=1.0))
     assert ts.start_dt == _START_DT
     assert ts.end_dt is None
+    assert ts.EndTimeLocalized is None and ts.TotalTime is None
     assert ts.IsInProgress is True
 
 

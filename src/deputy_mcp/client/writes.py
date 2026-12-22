@@ -88,7 +88,7 @@ class WritesMixin:
 
         async def _my_timesheets(self) -> list[Timesheet]: ...
 
-        async def get_my_unavailability(self, start: date, end: date) -> list[Unavailability]: ...
+        async def _unavailability_records(self, start: date, end: date) -> list[Unavailability]: ...
 
     # -- public write operations -------------------------------------------
 
@@ -243,10 +243,11 @@ class WritesMixin:
     async def remove_unavailability(self, unavailability_id: int) -> list[Unavailability]:
         """Remove one of the caller's own unavailability blocks.
 
-        ``DELETE /my/unavail/{id}`` documents neither its response nor, for a recurring
-        block, whether one date or every date goes. So the list is read again afterwards,
-        also when the answer to the DELETE was lost or unreadable: the list decides. The
-        upcoming dates left in the same series are returned (empty for a one-off).
+        ``DELETE /my/unavail/{id}`` on any record of a repeating block removes every coming
+        date of it, on the live install this was run against (it had no past ones). Deputy
+        documents neither that nor the response, so the list is read again afterwards, also
+        when the answer to the DELETE was lost or unreadable: the list decides. The upcoming
+        dates left in the same series are returned (none is expected).
 
         Raises:
             DeputyWritesDisabledError: When writes are disabled.
@@ -281,6 +282,7 @@ class WritesMixin:
             for other in left
             if block.Schedule
             and other.Schedule == block.Schedule
+            and other.Type != 1  # the block's own record, not one of its dates
             and (other.EndTime is None or other.EndTime > now)
         ]
 
@@ -352,8 +354,8 @@ class WritesMixin:
 
         Raises:
             DeputyWritesDisabledError: When writes are disabled.
-            DeputyError: No in-progress timesheet found (and none supplied), or a
-                negative ``mealbreak_minutes``.
+            DeputyError: No in-progress timesheet found (and none supplied), a negative
+                ``mealbreak_minutes``, or an error from Deputy that ended it all the same.
             DeputyPermissionError: HTTP 403 -- the user may not edit this timesheet.
         """
         self._require_writes()
@@ -368,7 +370,17 @@ class WritesMixin:
                     hint="Pass 0 or a positive number of minutes, or omit it.",
                 )
             body["intMealbreakMinute"] = mealbreak_minutes
-        data = await self._http.request("POST", "/supervise/timesheet/end", json_body=body)
+        try:
+            data = await self._http.request("POST", "/supervise/timesheet/end", json_body=body)
+        except DeputyAPIError as exc:
+            # Seen live: a timesheet under Deputy's minimum length answers 412 and is gone.
+            if timesheet_id is not None or not await self._is_off_the_clock():
+                raise
+            raise DeputyError(
+                f"You are off the clock now, but the timesheet may not have been kept. "
+                f"{exc.message}",
+                hint="Look for it in your timesheets; if it is missing, add the hours in Deputy.",
+            ) from exc
         return _as_model(data, Timesheet)
 
     # -- internal helpers ---------------------------------------------------
@@ -382,7 +394,7 @@ class WritesMixin:
         """The caller's blocks that can be removed here, never from the cache."""
         self._http.invalidate()
         today = date.today()
-        return await self.get_my_unavailability(
+        return await self._unavailability_records(
             today - _UNAVAILABILITY_LOOKBACK, today + _UNAVAILABILITY_LOOKAHEAD
         )
 
@@ -458,6 +470,14 @@ class WritesMixin:
         """Read a single roster by id, never from the cache: a claim decides on it."""
         data = await self._http.request("GET", f"/resource/Roster/{roster_id}")
         return Roster.from_api(data)
+
+    async def _is_off_the_clock(self) -> bool:
+        """Whether Deputy says, right now, that the caller has no running timesheet."""
+        self._http.invalidate()
+        try:
+            return whoami_is_off_the_clock(await self.whoami())
+        except DeputyError:
+            return False
 
     async def _find_in_progress_timesheet(self) -> int:
         """Find the current user's single open (in-progress) timesheet id via ``/me``.

@@ -13,7 +13,7 @@ live install: ``/api/v1/me`` (not ``/resource/Account/WhoAmI``), the future-only
 bare-array ``/my/roster`` and ``/my/timesheets``. Manager/admin-only reads are asserted to
 ACCEPT EITHER real data (an admin/manager token) OR a clean :class:`DeputyPermissionError`
 (a plain employee token, which 403s "Access to object-type denied"), so this suite passes
-on both token types; so far it has been run only with an employee token.
+on both token types. The current version has been run only with a manager token.
 """
 
 from __future__ import annotations
@@ -191,27 +191,21 @@ async def test_next_shift_other_employee_or_permission(client: DeputyClient) -> 
 # --------------------------------------------------------------------------- #
 # Docs-gap probes (INFO is admin-only; accept a clean permission error)
 # --------------------------------------------------------------------------- #
-async def test_gap_probe_employee_join_name(client: DeputyClient) -> None:
-    """POST /resource/Roster/INFO lists the real association names (admin-only).
+@pytest.mark.parametrize("resource", ["Roster", "Timesheet"])
+async def test_gap_probe_employee_join_name(client: DeputyClient, resource: str) -> None:
+    """GET /resource/{object}/INFO lists the real association names (admin-only).
 
     EMPLOYEE_JOIN must be one of them or every joined manager read silently loses employee
-    names. INFO is not reachable by a plain employee token — the live instance answers 403
-    (permission) or 404 (the resource endpoint is not exposed to that access level) — both
-    are accepted and skip the assertion, since the join is only used on the manager paths a
-    non-admin token cannot reach anyway.
+    names. A plain employee token, expected to get a 403 or a 404 here, skips: the join is
+    only used on the manager paths it cannot reach anyway.
     """
     try:
-        info: Any = await client._http.request(
-            "POST", "/resource/Roster/INFO", cacheable=True, idempotent=True
-        )
+        info: Any = await client._http.request("GET", f"/resource/{resource}/INFO", cacheable=True)
     except (DeputyPermissionError, DeputyNotFoundError):
-        pytest.skip("Roster/INFO needs a manager/admin access level on this install")
-    assert isinstance(info, dict)
-    joins = info.get("joins") or info.get("assocs") or {}
-    names = set(joins)
-    assert EMPLOYEE_JOIN in names, (
-        f"EMPLOYEE_JOIN '{EMPLOYEE_JOIN}' not among Roster associations {sorted(names)!r}; "
-        "update EMPLOYEE_JOIN in src/deputy_mcp/client/reads.py"
+        pytest.skip(f"{resource}/INFO needs a manager/admin access level on this install")
+    assert EMPLOYEE_JOIN in info["joins"], (
+        f"EMPLOYEE_JOIN '{EMPLOYEE_JOIN}' not among {resource} associations "
+        f"{sorted(info['joins'])!r}; update EMPLOYEE_JOIN in src/deputy_mcp/client/reads.py"
     )
 
 

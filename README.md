@@ -111,7 +111,8 @@ All settings are listed in [`.env.example`](.env.example).
 - **Read-only** unless you set `DEPUTY_ALLOW_WRITES=true`; until then the action tools
   don't exist for the agent.
 - **You confirm** before a shift is claimed, since that skips Deputy's approval step, and
-  before an unavailability block is removed.
+  before an unavailability block is removed. Deputy removes the coming dates of a
+  repeating block together, and the question tells you when that is the case.
 - **One timesheet at a time**: asking to clock in while already on the clock is refused,
   with the start time when Deputy gives it.
 - **No guessing**: if a name matches several people, you get the list, not the first one.
@@ -169,8 +170,9 @@ notes are in the [changelog](CHANGELOG.md).
 ## Status
 
 As of 0.4.x, the read tools, OAuth sign-in, manager tools and actions had been run against
-a real Deputy install. The OAuth token refresh, and everything listed as unreleased in the
-[changelog](CHANGELOG.md), are covered by automated tests only. Not affiliated with Deputy.
+a real Deputy install. Most of the unreleased changes were run against one in December
+2026, with a manager's access; the [roadmap](ROADMAP.md) lists what is covered by automated
+tests only. Not affiliated with Deputy.
 
 ## More
 

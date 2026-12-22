@@ -911,6 +911,27 @@ async def test_my_unavailability_reads_a_list_or_an_object_of_records(
     assert route.call_count == 1
 
 
+async def test_my_unavailability_lists_each_date_of_a_repeating_block_once(
+    client: DeputyClient, deputy_api: respx.MockRouter, make_unavailability: PayloadFactory
+) -> None:
+    series = [make_unavailability(Id=n, Type=min(n, 2), Schedule=55) for n in (1, 2, 3)]
+    # Neither has a date in the range: one's dates are all known, the other's stop before it.
+    known, ended = (
+        make_unavailability(Id=n, Type=1, Schedule=n, MaxDateRecurringGenerated=last)
+        for n, last in ((8, "2022-02-07T00:00:00+00:00"), (9, "2021-02-01T00:00:00+00:00"))
+    )
+    deputy_api.get("/my/unavail/2021-01-01/2021-03-31").mock(
+        return_value=httpx.Response(200, json=[*series, known, ended, make_unavailability(Id=4)])
+    )
+    blocks = await client.get_my_unavailability(date(2021, 1, 1), date(2021, 3, 31))
+    assert [(block.Id, block.repeats) for block in blocks] == [
+        (2, True),
+        (3, True),
+        (9, True),
+        (4, False),
+    ]
+
+
 @pytest.mark.parametrize("payload", [{"success": True}, ["x"], "none"])
 async def test_my_unavailability_in_an_unknown_form_is_an_error_not_an_empty_list(
     client: DeputyClient, deputy_api: respx.MockRouter, payload: Any
