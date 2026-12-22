@@ -249,17 +249,19 @@ class Contact(DeputyModel):
 class Unavailability(DeputyModel):
     """An employee unavailability record.
 
-    Created via ``POST /supervise/unavail``; listed via the ``EmployeeAvailability``
-    resource. Only a few response fields are documented: ``Id``, ``Type`` (0 one-off /
-    1 recurring), and ``MaxDateRecurringGenerated``. The remaining
-    ``EmployeeAvailability`` field names are not documented in the API notes, so they are
-    intentionally left to the model's extra attributes rather than invented here.
+    Created via ``POST /supervise/unavail``; the caller's own are listed by
+    ``GET /my/unavail/{start}/{end}``. Fields follow Deputy's ``EmployeeAvailability``
+    object: ``Type`` is 0 for a one-off and 1 for a recurring block, whose dates are
+    separate records sharing one ``Schedule`` id.
     """
 
     Id: int | None = None
+    StartTime: int | None = None
+    EndTime: int | None = None
     StartTimeLocalized: str | None = None
     EndTimeLocalized: str | None = None
     Type: int | None = None
+    Schedule: int | None = None
     Comment: str | None = None
     MaxDateRecurringGenerated: str | None = None
 

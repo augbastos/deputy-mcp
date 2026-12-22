@@ -888,3 +888,35 @@ async def test_last_day_is_kept_when_date_carries_a_time(
     deputy_api.get(path).mock(return_value=httpx.Response(200, json=[record]))
     read = client.get_my_roster if path == "/my/roster" else client.get_my_timesheets
     assert [item.Id for item in await read(day, day)] == [5]
+
+
+# -- own unavailability ------------------------------------------------------
+
+
+@pytest.mark.parametrize("keyed", [False, True])
+async def test_my_unavailability_reads_a_list_or_an_object_of_records(
+    client: DeputyClient,
+    deputy_api: respx.MockRouter,
+    make_unavailability: PayloadFactory,
+    keyed: bool,
+) -> None:
+    later, sooner = make_unavailability(Id=2, StartTime=1609700000), make_unavailability(Id=1)
+    route = deputy_api.get("/my/unavail/2021-01-01/2021-03-31").mock(
+        return_value=httpx.Response(
+            200, json={"2": later, "1": sooner} if keyed else [later, sooner]
+        )
+    )
+    blocks = await client.get_my_unavailability(date(2021, 1, 1), date(2021, 3, 31))
+    assert [block.Id for block in blocks] == [1, 2]
+    assert route.call_count == 1
+
+
+@pytest.mark.parametrize("payload", [{"success": True}, ["x"], "none"])
+async def test_my_unavailability_in_an_unknown_form_is_an_error_not_an_empty_list(
+    client: DeputyClient, deputy_api: respx.MockRouter, payload: Any
+) -> None:
+    deputy_api.get("/my/unavail/2021-01-01/2021-03-31").mock(
+        return_value=httpx.Response(200, json=payload)
+    )
+    with pytest.raises(DeputyError, match="cannot read"):
+        await client.get_my_unavailability(date(2021, 1, 1), date(2021, 3, 31))

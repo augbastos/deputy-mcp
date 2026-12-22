@@ -6,11 +6,13 @@ next / areas / timesheets) can be exercised end-to-end with no real Deputy
 account and no network egress. The data is FICTIONAL (Cloud Nine Cafe; Alex
 Rivera, Sam O'Brien, Jo Murphy) and mirrors the shapes in ``tests/fixtures/``.
 
-It implements just enough of the API for the read CLI and the read MCP tools:
+It implements just enough of the API for the read CLI, the read MCP tools and removing
+unavailability:
 
 * ``GET  /api/v1/me`` (and the legacy ``/api/v1/resource/Account/WhoAmI``)
 * ``GET  /api/v1/my/roster``, ``/my/timesheets``, ``/my/colleague`` -- the
   self-service endpoints any employee token reaches, answered as Alex Rivera
+* ``GET  /api/v1/my/unavail/{start}/{end}`` and ``DELETE /api/v1/my/unavail/{id}``
 * ``GET  /api/v1/resource/Employee/{id}``
 * ``POST /api/v1/resource/{Object}/QUERY`` -- the search/sort/join/paginate DSL
   (the manager/admin path)
@@ -173,6 +175,19 @@ def _build_dataset() -> dict[str, list[dict[str, Any]]]:
         "Company": company,
         "Roster": rosters,
         "Timesheet": timesheets,
+        # Alex cannot work in three days' time.
+        "Unavailability": [
+            {
+                "Id": 242,
+                "Employee": 101,
+                "Type": 0,
+                "StartTime": u(at(today + timedelta(days=3), 9)),
+                "EndTime": u(at(today + timedelta(days=3), 17)),
+                "Date": (today + timedelta(days=3)).isoformat(),
+                "Comment": "Exam",
+                "Schedule": 0,
+            }
+        ],
     }
 
 
@@ -433,12 +448,24 @@ class _Handler(BaseHTTPRequestHandler):
         if path == "/api/v1/my/colleague":
             self._send(COLLEAGUES)
             return
+        if path.startswith("/api/v1/my/unavail/"):
+            start, end = path.split("/")[-2:]
+            blocks = self.dataset["Unavailability"]
+            self._send([block for block in blocks if start <= block["Date"] <= end])
+            return
         prefix = "/api/v1/resource/Employee/"
         if path.startswith(prefix) and path[len(prefix) :].isdigit():
             emp = self.employees_by_id.get(int(path[len(prefix) :]))
             self._send(emp if emp else {"error": "not found"}, 200 if emp else 404)
             return
         self._send({"error": f"no route for GET {path}"}, 404)
+
+    def do_DELETE(self) -> None:  # method name fixed by BaseHTTPRequestHandler
+        path = urlparse(self.path).path
+        blocks = self.dataset["Unavailability"]
+        kept = [b for b in blocks if path != f"/api/v1/my/unavail/{b['Id']}"]
+        self.dataset["Unavailability"] = kept
+        self._send({}, 200 if len(kept) < len(blocks) else 404)
 
     def do_POST(self) -> None:  # method name fixed by BaseHTTPRequestHandler
         path = urlparse(self.path).path

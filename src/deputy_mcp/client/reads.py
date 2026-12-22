@@ -19,7 +19,12 @@ from __future__ import annotations
 from datetime import UTC, date, datetime
 from typing import Any, TypeVar
 
-from deputy_mcp.client.errors import DeputyError, DeputyNotFoundError, DeputyPermissionError
+from deputy_mcp.client.errors import (
+    DeputyAPIError,
+    DeputyError,
+    DeputyNotFoundError,
+    DeputyPermissionError,
+)
 from deputy_mcp.client.http import DeputyHTTP
 from deputy_mcp.client.models import (
     Colleague,
@@ -29,6 +34,7 @@ from deputy_mcp.client.models import (
     OperationalUnit,
     Roster,
     Timesheet,
+    Unavailability,
     WhoAmI,
 )
 from deputy_mcp.client.query import HARD_LIMIT, QueryBuilder, query_all
@@ -546,6 +552,23 @@ class ReadsMixin:
         except DeputyPermissionError:
             return filtered
         return _as_models(_as_own(records), Timesheet)
+
+    async def get_my_unavailability(self, start: date, end: date) -> list[Unavailability]:
+        """Return the caller's own unavailability in ``[start, end]``, earliest first.
+
+        ``GET /my/unavail/{start}/{end}`` is the self-service route. Deputy documents the
+        response only as "object", so both a list and an object of records are read, and
+        anything else raises: taken for "none", it would hide a block that exists.
+        """
+        path = f"/my/unavail/{start.isoformat()}/{end.isoformat()}"
+        data = await self._http.request("GET", path, cacheable=True)
+        records = list(data.values()) if isinstance(data, dict) else data
+        if not isinstance(records, list) or not all(isinstance(rec, dict) for rec in records):
+            raise DeputyAPIError(
+                "Deputy sent the unavailability list in a form this version cannot read.",
+                hint="Check your unavailability in the Deputy app.",
+            )
+        return sorted(_as_models(records, Unavailability), key=lambda block: block.StartTime or 0)
 
     async def get_my_colleagues(self) -> list[Colleague]:
         """Return the people the caller works with (``GET /api/v1/my/colleague``).

@@ -25,7 +25,8 @@ Deputy write conventions used below:
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+import contextlib
+from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any, TypeVar
 
 from deputy_mcp.client.errors import (
@@ -46,6 +47,10 @@ _ModelT = TypeVar("_ModelT", bound=DeputyModel)
 
 #: Valid iCal RRULE FREQ values Deputy accepts for recurring unavailability.
 _RRULE_FREQS = frozenset({"WEEKLY", "MONTHLY"})
+
+#: How far back and ahead of today a block is looked up before it is removed.
+_UNAVAILABILITY_LOOKBACK = timedelta(days=31)
+_UNAVAILABILITY_LOOKAHEAD = timedelta(days=366)
 
 #: Valid RRULE BYDAY day tokens.
 _RRULE_DAYS = frozenset({"MO", "TU", "WE", "TH", "FR", "SA", "SU"})
@@ -76,6 +81,10 @@ class WritesMixin:
         async def every_operational_unit(self) -> list[OperationalUnit]: ...
 
         async def whoami(self) -> WhoAmI: ...
+
+        async def _my_timesheets(self) -> list[Timesheet]: ...
+
+        async def get_my_unavailability(self, start: date, end: date) -> list[Unavailability]: ...
 
     # -- public write operations -------------------------------------------
 
@@ -209,6 +218,49 @@ class WritesMixin:
         data = await self._http.request("POST", "/supervise/unavail", json_body=body)
         return _as_model(data, Unavailability)
 
+    async def find_my_unavailability(self, unavailability_id: int) -> Unavailability:
+        """Read one of the caller's own blocks, without changing it.
+
+        Used to preview a removal before asking a human to approve it, and by
+        :meth:`remove_unavailability` itself so the check cannot be skipped.
+
+        Raises:
+            DeputyError: The caller has no such block in the period looked at.
+        """
+        for block in await self._my_blocks():
+            if block.Id == unavailability_id:
+                return block
+        raise DeputyError(
+            f"You have no unavailability {unavailability_id} between the last month and a "
+            "year from now.",
+            hint="Check the id in your unavailability list, or use the Deputy app.",
+        )
+
+    async def remove_unavailability(self, unavailability_id: int) -> list[Unavailability]:
+        """Remove one of the caller's own unavailability blocks.
+
+        ``DELETE /my/unavail/{id}`` documents neither its response nor, for a recurring
+        block, whether one date or every date goes. So the list is read again afterwards:
+        a block that is still there raises, and the dates left in the same series are
+        returned (empty for a one-off).
+
+        Raises:
+            DeputyWritesDisabledError: When writes are disabled.
+            DeputyError: The block is not the caller's, or is still there afterwards.
+            DeputyPermissionError: HTTP 403 -- the user may not remove it.
+        """
+        self._require_writes()
+        block = await self.find_my_unavailability(unavailability_id)
+        await self._http.request("DELETE", f"/my/unavail/{unavailability_id}")
+        left = await self._my_blocks()
+        if any(other.Id == unavailability_id for other in left):
+            raise DeputyError(
+                f"Deputy accepted the request, but unavailability {unavailability_id} is "
+                "still there.",
+                hint="Remove it in the Deputy app.",
+            )
+        return [other for other in left if block.Schedule and other.Schedule == block.Schedule]
+
     async def clock_in(
         self, opunit_id: int | None = None, roster_id: int | None = None
     ) -> Timesheet:
@@ -219,6 +271,9 @@ class WritesMixin:
         ``opunit_id`` is omitted this resolves the area automatically **only** when the
         install has exactly one rosterable area; otherwise it raises so the caller must
         name the area (clocking into the wrong location is a real-world hazard).
+
+        Deputy would start a second timesheet for someone already on the clock, so ``/me``
+        is asked first and a running timesheet is refused.
 
         Args:
             opunit_id: ``OperationalUnit.Id`` (the area/location) to clock into. When
@@ -232,12 +287,13 @@ class WritesMixin:
 
         Raises:
             DeputyWritesDisabledError: When writes are disabled.
-            DeputyError: When no ``opunit_id`` is given and the area cannot be resolved
-                unambiguously.
+            DeputyError: When the user is already clocked in, or no ``opunit_id`` is given
+                and the area cannot be resolved unambiguously.
             DeputyPermissionError: HTTP 403 -- the token's user is not a supervisor of
                 this employee (an employee token can generally act on self only).
         """
         self._require_writes()
+        await self._refuse_second_clock_in()
         employee_id = await self.own_employee_id()
         resolved_opunit = await self._resolve_clock_in_opunit(opunit_id)
         body: dict[str, Any] = {
@@ -296,6 +352,37 @@ class WritesMixin:
         """Gate: raise unless ``DEPUTY_ALLOW_WRITES`` is enabled."""
         if not self._http.config.allow_writes:
             raise DeputyWritesDisabledError()
+
+    async def _my_blocks(self) -> list[Unavailability]:
+        """The caller's blocks that can be removed here, never from the cache."""
+        self._http.invalidate()
+        today = date.today()
+        return await self.get_my_unavailability(
+            today - _UNAVAILABILITY_LOOKBACK, today + _UNAVAILABILITY_LOOKAHEAD
+        )
+
+    async def _refuse_second_clock_in(self) -> None:
+        """Raise when the caller is already on the clock, saying since when if known.
+
+        The cache is dropped first, since they may have clocked in on another device.
+        """
+        self._http.invalidate()
+        timesheet_id = in_progress_timesheet_id(await self.whoami())
+        if timesheet_id is None:
+            return
+        since = ""
+        with contextlib.suppress(DeputyError):  # the start time is a detail; the refusal stands
+            for sheet in await self._my_timesheets():
+                if sheet.Id == timesheet_id and sheet.StartTimeLocalized:
+                    since = f" since {sheet.StartTimeLocalized[:16].replace('T', ' ')}"
+                elif sheet.Id == timesheet_id and sheet.StartTime is not None:
+                    started = datetime.fromtimestamp(sheet.StartTime, UTC)
+                    since = f" since {started:%Y-%m-%d %H:%M} UTC"
+        raise DeputyError(
+            f"You are already clocked in{since} (timesheet {timesheet_id}); a second "
+            "timesheet was not started.",
+            hint="Clock out first, or correct the running timesheet in the Deputy app.",
+        )
 
     async def _resolve_clock_in_opunit(self, opunit_id: int | None) -> int:
         """Return an area id to clock into, auto-selecting a sole rosterable area.

@@ -320,7 +320,7 @@ class DeputyConfig(BaseModel):
                 "No Deputy credentials found: set DEPUTY_API_TOKEN, run 'deputy-mcp login' "
                 "(DEPUTY_OAUTH_CLIENT_ID/DEPUTY_OAUTH_CLIENT_SECRET), or set DEPUTY_CALENDAR_URL.",
                 hint=(
-                    "Full access, admin token: create one in Deputy under Business settings "
+                    "Full access for an admin: create a token in Deputy under Business settings "
                     "-> Integrations -> API access and set DEPUTY_API_TOKEN plus DEPUTY_BASE_URL. "
                     "Full access, no admin: register an app at "
                     "https://once.deputy.com/my/oauth_clients (redirect "

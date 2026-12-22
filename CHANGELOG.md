@@ -14,6 +14,8 @@ live install.
 - `deputy_set_unavailability` needs a UTC offset on both times
   (`2026-07-20T09:00:00+01:00`). A time without one was stored as UTC, so the wrong hours
   were blocked anywhere outside UTC, and mixing the two forms failed without a reason.
+- `deputy_clock_in` refuses to start a second timesheet and says since when you are clocked
+  in. Asking twice used to create two.
 - `deputy_clock_in` no longer picks an area for an employee from their upcoming shifts; it
   asks for one unless the install's area list shows there is only one.
 - "Today" and "this week" follow the date of the machine running the server, not UTC. In
@@ -56,6 +58,7 @@ Setup and command line:
 
 - Browser sign-in could hang when the browser opened a spare connection. The link is
   printed when no browser opens, and a second sign-in on a busy port is refused on Windows.
+- The help shown when nothing is configured lost a word to the secret filter.
 - `DEPUTY_BASE_URL` can be pasted from the browser, page path included.
 - A `DEPUTY_ENV_FILE` that is not UTF-8 is a clear error.
 - Redirected output on Windows no longer crashes on names its code page lacks.
@@ -64,6 +67,9 @@ Setup and command line:
 
 ### Added
 
+- `deputy_get_my_unavailability` lists the times you marked as unavailable, and
+  `deputy_remove_unavailability` removes one after you confirm it.
+- `deputy-mcp doctor` checks the setup step by step and names the one thing to fix.
 - Open shifts show their shift id, which `deputy_claim_open_shift` needs, and
   `deputy_search_shifts` with `open_only` starts today unless you give a date.
 

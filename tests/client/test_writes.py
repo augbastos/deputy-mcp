@@ -515,3 +515,103 @@ async def test_a_read_in_flight_during_a_write_is_not_cached(
     release.set()
     await stale
     assert (await write_client.whoami()).model_extra["InProgressTS"] is None
+
+
+# -- a second clock-in is refused --------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("started", "since"),
+    [
+        ({"StartTimeLocalized": "2021-01-01T09:02:00+00:00"}, " since 2021-01-01 09:02 (time"),
+        ({"StartTimeLocalized": None, "StartTime": 1609491600}, " since 2021-01-01 09:00 UTC ("),
+        (None, "clocked in (timesheet 7001)"),
+    ],
+)
+async def test_clock_in_when_already_clocked_in_starts_nothing(
+    write_client: DeputyClient,
+    deputy_api: respx.MockRouter,
+    make_whoami: PayloadFactory,
+    make_timesheet: PayloadFactory,
+    started: dict[str, Any] | None,
+    since: str,
+) -> None:
+    deputy_api.get("/me").mock(
+        side_effect=[
+            httpx.Response(200, json=make_whoami(InProgressTS=None)),
+            httpx.Response(200, json=make_whoami(InProgressTS=7001)),
+        ]
+    )
+    deputy_api.get("/my/timesheets").mock(
+        return_value=httpx.Response(403)
+        if started is None
+        else httpx.Response(200, json=[make_timesheet(Id=7001, EndTime=None, **started)])
+    )
+    start = deputy_api.post("/supervise/timesheet/start")
+    await write_client.whoami()  # cached before they clocked in on another device
+    with pytest.raises(DeputyError, match="already clocked in") as exc:
+        await write_client.clock_in(opunit_id=11)
+    assert since in exc.value.message
+    assert not start.called
+
+
+# -- removing unavailability -------------------------------------------------
+
+
+def _mock_blocks(deputy_api: respx.MockRouter, *answers: list[dict[str, Any]]) -> None:
+    """Wire the caller's unavailability list, one answer per read."""
+    deputy_api.get(path__regex=r"/my/unavail/[\d-]+/[\d-]+$").mock(
+        side_effect=[httpx.Response(200, json=answer) for answer in answers]
+    )
+
+
+async def test_remove_unavailability_gated_when_writes_disabled(
+    disabled_client: DeputyClient, deputy_api: respx.MockRouter
+) -> None:
+    with pytest.raises(DeputyWritesDisabledError):
+        await disabled_client.remove_unavailability(242)
+    assert not deputy_api.calls
+
+
+async def test_remove_unavailability_reports_the_dates_left_in_the_series(
+    write_client: DeputyClient, deputy_api: respx.MockRouter, make_unavailability: PayloadFactory
+) -> None:
+    series = [make_unavailability(Id=n, Type=1, Schedule=55) for n in (242, 243, 244)]
+    other = make_unavailability(Id=300)
+    _mock_blocks(deputy_api, [*series, other], [*series[1:], other])
+    delete = deputy_api.delete("/my/unavail/242").mock(return_value=httpx.Response(200, text=""))
+    left = await write_client.remove_unavailability(242)
+    assert [block.Id for block in left] == [243, 244]
+    assert delete.call_count == 1
+
+
+async def test_remove_one_off_unavailability_leaves_no_series(
+    write_client: DeputyClient, deputy_api: respx.MockRouter, make_unavailability: PayloadFactory
+) -> None:
+    # Unrelated one-off blocks share Schedule 0, which is not a series.
+    _mock_blocks(
+        deputy_api,
+        [make_unavailability(), make_unavailability(Id=300)],
+        [make_unavailability(Id=300)],
+    )
+    deputy_api.delete("/my/unavail/242").mock(return_value=httpx.Response(200, json={}))
+    assert await write_client.remove_unavailability(242) == []
+
+
+async def test_remove_unavailability_refuses_an_id_that_is_not_the_users(
+    write_client: DeputyClient, deputy_api: respx.MockRouter, make_unavailability: PayloadFactory
+) -> None:
+    _mock_blocks(deputy_api, [make_unavailability()])
+    delete = deputy_api.delete("/my/unavail/999")
+    with pytest.raises(DeputyError, match="no unavailability 999"):
+        await write_client.remove_unavailability(999)
+    assert not delete.called
+
+
+async def test_remove_unavailability_that_deputy_kept_is_an_error(
+    write_client: DeputyClient, deputy_api: respx.MockRouter, make_unavailability: PayloadFactory
+) -> None:
+    _mock_blocks(deputy_api, [make_unavailability()], [make_unavailability()])
+    deputy_api.delete("/my/unavail/242").mock(return_value=httpx.Response(200, json={}))
+    with pytest.raises(DeputyError, match="still there"):
+        await write_client.remove_unavailability(242)

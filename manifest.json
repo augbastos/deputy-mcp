@@ -55,6 +55,9 @@
       "name": "deputy_get_my_colleagues"
     },
     {
+      "name": "deputy_get_my_unavailability"
+    },
+    {
       "name": "deputy_get_my_calendar_url"
     },
     {

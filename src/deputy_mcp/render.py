@@ -58,6 +58,7 @@ __all__ = [
     "render_next_shift",
     "render_roster_list",
     "render_timesheet_list",
+    "render_unavailability_list",
     "render_who_is_working",
     "render_whoami",
     "render_whoami_ical",
@@ -386,6 +387,26 @@ def render_timesheet_list(
     lines += [
         _timesheet_line(t, tz, areas, tz_label if label != tz_label else None) for t in timesheets
     ]
+    return "\n".join(lines)
+
+
+def render_unavailability_list(
+    blocks: list[Unavailability], tz: tzinfo, tz_label: str, *, title: str
+) -> str:
+    """Render unavailability blocks as a markdown section, with the id a removal needs."""
+    if not blocks:
+        return f"### {title}\n\n_No unavailability found._"
+    label = record_time_label(blocks, tz_label)
+    fallback = tz_label if label != tz_label else None
+    lines = [f"### {title}", "", f"_Times shown in {label}._", ""]
+    for block in blocks:
+        start = fmt_record_time(
+            block.StartTime, block.StartTimeLocalized, tz, fallback_label=fallback
+        )
+        end = fmt_record_time(block.EndTime, block.EndTimeLocalized, tz, fallback_label=fallback)
+        repeats = " **[repeats]**" if block.Type == 1 else ""
+        comment = f" | {block.Comment}" if block.Comment else ""
+        lines.append(f"- {start} - {end}{comment}{repeats} (id {block.Id})")
     return "\n".join(lines)
 
 
