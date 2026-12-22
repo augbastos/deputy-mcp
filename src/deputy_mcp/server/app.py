@@ -48,7 +48,7 @@ def _instructions(*, allow_writes: bool, mode: Literal["api", "ical"]) -> str:
             "and any write action are NOT available; set DEPUTY_API_TOKEN and "
             "DEPUTY_BASE_URL to unlock the full Deputy API. Every tool accepts "
             "response_format='markdown' (default) or 'json'. Dates are ISO YYYY-MM-DD; "
-            "times are shown in UTC in this mode."
+            "times are local when the feed names a timezone, otherwise UTC."
         )
     base = (
         "Query Deputy (deputy.com) workforce data: rosters, shifts, timesheets, employees "
@@ -109,13 +109,14 @@ def create_server() -> FastMCP[dict[str, Any]]:
     provider: Callable[[], DeputyClient] = get_client
     tools_read.register(mcp, provider, mode=mode)
     resources.register(mcp, provider)
-    prompts.register(mcp)
+    if mode == "api":
+        prompts.register(mcp)  # both prompts call tools that iCal mode does not have
 
     config = client.config
     if config.oauth_client_id and config.oauth_client_secret is not None:
         from deputy_mcp.server import tools_auth
 
-        tools_auth.register(mcp, config)
+        tools_auth.register(mcp, provider)
 
     if allow_writes:
         from deputy_mcp.server import tools_write

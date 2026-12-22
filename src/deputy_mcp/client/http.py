@@ -57,6 +57,12 @@ _RETRY_STATUSES = frozenset({429, 502, 503, 504})
 #: passing ``idempotent=True`` explicitly.
 _IDEMPOTENT_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
+#: Added when a write fails in a way that does not prove Deputy ignored it.
+_WRITE_MAY_HAVE_APPLIED = (
+    "The change may still have been applied: check Deputy before trying again, because a "
+    "repeat could apply it twice."
+)
+
 #: Sentinel distinguishing a cache miss from a cached ``None`` value.
 _MISS: Any = object()
 
@@ -97,12 +103,12 @@ class DeputyHTTP:
             headers={"Accept": "application/json", "User-Agent": "deputy-mcp"},
             timeout=config.timeout,
         )
+        self._cache: dict[str, tuple[float, Any]] = {}
         if oauth_tokens is not None:
-            self._apply_tokens(oauth_tokens)
+            self.apply_tokens(oauth_tokens)
         elif token_store is None:
             self._client.base_url = httpx.URL(config.api_url)
             self._client.headers["Authorization"] = f"Bearer {config.token()}"
-        self._cache: dict[str, tuple[float, Any]] = {}
 
     @property
     def config(self) -> DeputyConfig:
@@ -132,11 +138,12 @@ class DeputyHTTP:
                 on throttling/transient failures even if it is a POST (used by the
                 read-only ``/QUERY`` DSL). ``GET``/``HEAD``/``OPTIONS`` are always
                 treated as idempotent; a bare write POST is not, so it is never
-                retried (retrying a write could double-apply the mutation).
+                retried (retrying a write could double-apply the mutation), and it
+                clears the read cache whether it succeeds or fails.
 
         Raises:
-            DeputyError: A mapped subclass on any non-2xx response, transport
-                failure, or connection/DNS error.
+            DeputyError: A mapped subclass on any non-2xx response, a success whose body
+                is not JSON, a transport failure, or a connection/DNS error.
         """
         retryable = idempotent or method.upper() in _IDEMPOTENT_METHODS
         use_cache = cacheable and self._config.cache_ttl > 0
@@ -166,6 +173,9 @@ class DeputyHTTP:
             # replay the request exactly once. A second 401 propagates (no loop).
             await self._refresh_tokens(current.access_token)
             return await self._send_with_retries(method, path, json_body, params, retryable, key)
+        finally:
+            if not retryable:
+                self.invalidate()
 
     async def _send_with_retries(
         self,
@@ -200,12 +210,13 @@ class DeputyHTTP:
                     continue
                 raise DeputyAPIError(
                     "Network error while contacting Deputy.",
+                    hint=None if retryable else _WRITE_MAY_HAVE_APPLIED,
                     body=str(exc),
                 ) from exc
 
             status = response.status_code
-            if status < 400:
-                data = _parse_response(response)
+            if status < 300:
+                data = _parse_response(response, retryable=retryable)
                 if key is not None:
                     self._cache_set(key, data)
                 return data
@@ -218,7 +229,7 @@ class DeputyHTTP:
                 attempt += 1
                 continue
 
-            raise _map_error(response)
+            raise _map_error(response, retryable=retryable)
 
     async def _load_stored_tokens(self) -> None:
         """Adopt the token store's tokens, read off the event loop (OAuth mode only).
@@ -246,7 +257,7 @@ class DeputyHTTP:
                     ),
                     status_code=None,
                 )
-            self._apply_tokens(stored)
+            self.apply_tokens(stored)
 
     async def _refresh_tokens(self, stale_access_token: str) -> None:
         """Mint, persist and apply a fresh OAuth access token (OAuth mode only).
@@ -277,7 +288,7 @@ class DeputyHTTP:
                     and stored.base_url == current.base_url
                     and not stored.is_expired()
                 ):
-                    self._apply_tokens(stored)
+                    self.apply_tokens(stored)
                     return
             client_id = (self._config.oauth_client_id or "").strip()
             if not client_id or self._config.oauth_client_secret is None:
@@ -311,12 +322,14 @@ class DeputyHTTP:
             # The old refresh token is already spent: adopt the new pair in memory first so
             # this process keeps working even if persisting it then fails (that failure
             # still propagates, because the next process would otherwise be signed out).
-            self._apply_tokens(new_tokens)
+            self.apply_tokens(new_tokens)
             if self._token_store is not None:
                 await asyncio.to_thread(self._token_store.save, new_tokens)
 
-    def _apply_tokens(self, tokens: OAuthTokens) -> None:
+    def apply_tokens(self, tokens: OAuthTokens) -> None:
         """Switch the transport to ``tokens`` for every subsequent request.
+
+        The tokens may belong to another Deputy user, so cached reads are dropped.
 
         The single place an OAuth install host becomes the request target, so it is also
         where that host is checked against the ``*.deputy.com`` allowlist: tokens read
@@ -328,9 +341,10 @@ class DeputyHTTP:
         self._oauth_tokens = tokens
         self._client.base_url = httpx.URL(f"{tokens.base_url}/api/v1")
         self._client.headers["Authorization"] = f"Bearer {tokens.access_token}"
+        self.invalidate()
 
     def invalidate(self) -> None:
-        """Clear the entire read cache (called after every write)."""
+        """Clear the entire read cache (after every write and every token change)."""
         self._cache.clear()
 
     async def aclose(self) -> None:
@@ -411,14 +425,24 @@ def _cache_key(
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
-def _parse_response(response: httpx.Response) -> Any:
-    """Parse a successful response body as JSON, tolerating empty/non-JSON."""
+def _parse_response(response: httpx.Response, *, retryable: bool) -> Any:
+    """Parse a successful response body as JSON (``None`` when empty).
+
+    A page of text (a maintenance or sign-in page) is an error: read as data it would
+    look like an empty roster.
+    """
     if not response.content:
         return None
     try:
         return response.json()
-    except ValueError:
-        return response.text
+    except ValueError as exc:
+        raise DeputyAPIError(
+            "Deputy answered with a page instead of data.",
+            hint="Deputy may be down for maintenance; try again shortly."
+            if retryable
+            else _WRITE_MAY_HAVE_APPLIED,
+            status_code=response.status_code,
+        ) from exc
 
 
 def _retry_after(response: httpx.Response) -> float | None:
@@ -438,9 +462,16 @@ def _body_snippet(response: httpx.Response) -> str | None:
     return text or None
 
 
-def _map_error(response: httpx.Response) -> DeputyError:
+def _map_error(response: httpx.Response, *, retryable: bool) -> DeputyError:
     """Map a non-2xx response to the appropriate :class:`DeputyError`."""
     status = response.status_code
+    if status < 400:
+        # The target can carry a token, so it is not repeated in the message.
+        return DeputyAPIError(
+            f"Deputy redirected the request (HTTP {status}) instead of answering it.",
+            hint="Check that DEPUTY_BASE_URL is the address you see when logged in to Deputy.",
+            status_code=status,
+        )
     if status == 401:
         return DeputyAuthError()
     if status == 403:
@@ -451,6 +482,7 @@ def _map_error(response: httpx.Response) -> DeputyError:
         return DeputyRateLimitError(retry_after=_retry_after(response))
     return DeputyAPIError(
         f"Deputy API returned HTTP {status}.",
+        hint=_WRITE_MAY_HAVE_APPLIED if status >= 500 and not retryable else None,
         status_code=status,
         body=_body_snippet(response),
     )

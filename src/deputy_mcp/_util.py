@@ -10,8 +10,7 @@ import and single-sources the constant.
 
 from __future__ import annotations
 
-#: API path suffixes stripped from a user-supplied base URL during normalization.
-_API_SUFFIXES = ("/api/v1", "/api/v2")
+from urllib.parse import urlsplit
 
 #: Default OAuth loopback redirect port for the Authorization Code flow. Single
 #: source of truth; both ``config`` and ``oauth`` import this name.
@@ -21,20 +20,15 @@ DEFAULT_REDIRECT_PORT = 8823
 def normalize_base_url(raw: str) -> str:
     """Normalize a Deputy base URL to the bare install origin.
 
-    Accepts the value with or without a scheme, trailing slash, or ``/api/v1``
-    (``/api/v2``) suffix and returns just ``https://{install}.{geo}.deputy.com``.
-    A missing scheme defaults to ``https``.
+    Accepts the value with or without a scheme, and drops whatever follows the host
+    (``/api/v1``, or the page a user copied from the browser), returning just
+    ``https://{install}.{geo}.deputy.com``. A missing scheme defaults to ``https``.
     """
     url = raw.strip()
     if "://" not in url:
         url = f"https://{url}"
-    url = url.rstrip("/")
-    lowered = url.lower()
-    for suffix in _API_SUFFIXES:
-        if lowered.endswith(suffix):
-            url = url[: -len(suffix)]
-            break
-    return url.rstrip("/")
+    parts = urlsplit(url)
+    return f"{parts.scheme}://{parts.netloc}"
 
 
 __all__ = ["DEFAULT_REDIRECT_PORT", "normalize_base_url"]

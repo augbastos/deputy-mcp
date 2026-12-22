@@ -298,6 +298,9 @@ class DeputyConfig(BaseModel):
 
         token = (env.get("DEPUTY_API_TOKEN") or "").strip()
         calendar_url = (env.get("DEPUTY_CALENDAR_URL") or "").strip()
+        # Calendar apps use webcal:// for the same link; it is plain HTTPS underneath.
+        if calendar_url.lower().startswith("webcal://"):
+            calendar_url = f"https://{calendar_url[len('webcal://') :]}"
         oauth_client_id = (env.get("DEPUTY_OAUTH_CLIENT_ID") or "").strip()
         oauth_client_secret = (env.get("DEPUTY_OAUTH_CLIENT_SECRET") or "").strip()
         token_store_raw = (env.get("DEPUTY_TOKEN_STORE") or "").strip()
@@ -397,7 +400,8 @@ def _with_env_file(env: Mapping[str, str], *, allow_cwd_default: bool) -> Mappin
     security-sensitive flags. The keys in :data:`_CWD_ENV_DENYLIST`
     (``DEPUTY_ALLOW_WRITES``/``DEPUTY_ALLOW_CUSTOM_HOST``/``DEPUTY_TOKEN_STORE``) are
     therefore stripped from an auto-loaded file; credential-loading keys stay intact so an
-    ordinary user setup still works.
+    ordinary user setup still works. Nor may its values expand ``${OTHER_VARIABLE}``, which
+    could place a secret from the environment inside a URL this process then requests.
     """
     explicit = (env.get("DEPUTY_ENV_FILE") or "").strip()
     candidate = Path(explicit) if explicit else Path(".env")
@@ -411,9 +415,16 @@ def _with_env_file(env: Mapping[str, str], *, allow_cwd_default: bool) -> Mappin
     # An auto-loaded cwd file (no explicit DEPUTY_ENV_FILE) may not supply the
     # security-sensitive keys; an explicitly named file is trusted with all of them.
     auto_loaded = not explicit
+    try:
+        parsed = dotenv_values(candidate, interpolate=explicit != "")
+    except UnicodeDecodeError as exc:
+        raise DeputyConfigError(
+            f"The environment file '{candidate}' is not UTF-8 text.",
+            hint="Save it again as UTF-8 (Windows PowerShell's '>' writes UTF-16).",
+        ) from exc
     file_values = {
         key: value
-        for key, value in dotenv_values(candidate).items()
+        for key, value in parsed.items()
         if value is not None
         and key.startswith("DEPUTY_")
         and not (auto_loaded and key in _CWD_ENV_DENYLIST)

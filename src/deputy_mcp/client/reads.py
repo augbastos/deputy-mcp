@@ -8,11 +8,10 @@ calls within the short cache TTL do not re-hit Deputy.
 
 Time semantics: ``StartTime``/``EndTime`` are unix UTC
 seconds (compared as strings in QUERY bodies), while ``Date`` is the local
-business-day string (``YYYY-MM-DD``) used for calendar-range filtering.
+business day used for calendar-range filtering.
 
-The mixin relies on two members supplied by :class:`DeputyClient`:
-``_http`` (the transport) and ``_own_employee_id`` (the whoami-derived cache
-backing :meth:`own_employee_id`). They are declared here for type checking.
+The mixin relies on ``_http`` (the transport), supplied by :class:`DeputyClient` and
+declared here for type checking.
 """
 
 from __future__ import annotations
@@ -20,20 +19,19 @@ from __future__ import annotations
 from datetime import UTC, date, datetime
 from typing import Any, TypeVar
 
-from pydantic import BaseModel
-
 from deputy_mcp.client.errors import DeputyError, DeputyNotFoundError, DeputyPermissionError
 from deputy_mcp.client.http import DeputyHTTP
 from deputy_mcp.client.models import (
     Colleague,
     Company,
+    DeputyModel,
     Employee,
     OperationalUnit,
     Roster,
     Timesheet,
     WhoAmI,
 )
-from deputy_mcp.client.query import QueryBuilder, query_all
+from deputy_mcp.client.query import HARD_LIMIT, QueryBuilder, query_all
 from deputy_mcp.client.whoami import (
     employee_id_from_whoami,
     in_progress_timesheet_id,
@@ -63,7 +61,7 @@ __all__ = [
 #: means a correction propagates to every send/parse site at once.
 EMPLOYEE_JOIN = "EmployeeObject"
 
-_ModelT = TypeVar("_ModelT", bound=BaseModel)
+_ModelT = TypeVar("_ModelT", bound=DeputyModel)
 
 #: Constrained to the two shift-like models so the client-side date filter stays typed
 #: while working for both Roster (``/my/roster``) and Timesheet (``/my/timesheets``).
@@ -88,22 +86,22 @@ def _now_unix(at: datetime | None) -> str:
 
 def _as_models(records: list[dict[str, Any]], model: type[_ModelT]) -> list[_ModelT]:
     """Validate a list of raw Deputy records into typed models."""
-    return [model.model_validate(record) for record in records]
+    return [model.from_api(record) for record in records]
 
 
-def _utc_today() -> date:
-    """Return today's date in UTC (used to decide whether a range reaches the past)."""
-    return datetime.now(UTC).date()
+def _today() -> date:
+    """Return this machine's date (used to decide whether a range reaches the past)."""
+    return date.today()
 
 
 def _filter_by_date(items: list[_ShiftT], start: date, end: date) -> list[_ShiftT]:
     """Keep records whose local business ``Date`` is within ``[start, end]`` and sort them.
 
     ``/my/roster`` and ``/my/timesheets`` return every record the caller can see with no
-    range parameters, so the window is applied client-side. ``Date`` is a ``YYYY-MM-DD``
-    string whose lexicographic order matches calendar order, so string comparison is
-    exact. When ``Date`` is missing the UTC date of ``StartTime`` is used as a fallback.
-    Records with neither are dropped rather than guessed at.
+    range parameters, so the window is applied client-side. The first ten characters of
+    ``Date`` are ``YYYY-MM-DD``, whose lexicographic order matches calendar order, so
+    string comparison is exact. When ``Date`` is missing the UTC date of ``StartTime`` is
+    used as a fallback. Records with neither are dropped rather than guessed at.
     """
     lo, hi = start.isoformat(), end.isoformat()
     kept: list[_ShiftT] = []
@@ -111,7 +109,7 @@ def _filter_by_date(items: list[_ShiftT], start: date, end: date) -> list[_Shift
         day = item.Date
         if day is None and item.start_dt is not None:
             day = item.start_dt.date().isoformat()
-        if day is not None and lo <= day <= hi:
+        if day is not None and lo <= day[:10] <= hi:
             kept.append(item)
     kept.sort(key=lambda item: item.StartTime if item.StartTime is not None else 0)
     return kept
@@ -156,7 +154,9 @@ class ReadsMixin:
 
     # Supplied by DeputyClient; declared for type checking only.
     _http: DeputyHTTP
-    _own_employee_id: int | None
+    #: Set once Deputy refuses this user the roster history (a plain employee), so a
+    #: caller can say that past shifts are missing rather than that there were none.
+    upcoming_shifts_only: bool = False
 
     async def whoami(self) -> WhoAmI:
         """Return the authenticated user's account/employee info.
@@ -175,13 +175,14 @@ class ReadsMixin:
             data = await self._http.request("GET", "/resource/Account/WhoAmI", cacheable=True)
         if isinstance(data, list) and data:
             data = data[0]
-        return WhoAmI.model_validate(data)
+        return WhoAmI.from_api(data)
 
     async def own_employee_id(self) -> int:
-        """Return (and cache) the caller's ``Employee.Id`` via :meth:`whoami`."""
-        if self._own_employee_id is None:
-            self._own_employee_id = employee_id_from_whoami(await self.whoami())
-        return self._own_employee_id
+        """Return the caller's ``Employee.Id`` via :meth:`whoami`.
+
+        Never kept beyond the transport's cache: a sign-in as someone else must change it.
+        """
+        return employee_id_from_whoami(await self.whoami())
 
     async def _my_roster(self) -> list[Roster]:
         """Fetch the caller's own upcoming shifts from ``GET /api/v1/my/roster``.
@@ -204,9 +205,9 @@ class ReadsMixin:
         the PAST (``start`` before today) an admin-only ``Roster/QUERY`` is attempted for
         the historical part; a 403 there (a non-admin employee) is NOT surfaced — it
         degrades to ``/my/roster`` filtered to the window, so "my week" never fails with a
-        raw permission error.
+        raw permission error, and sets :attr:`upcoming_shifts_only`.
         """
-        if start < _utc_today():
+        if start < _today():
             employee_id = await self.own_employee_id()
             builder = (
                 QueryBuilder()
@@ -219,6 +220,7 @@ class ReadsMixin:
             try:
                 records = await query_all(self._http, "Roster", builder)
             except DeputyPermissionError:
+                self.upcoming_shifts_only = True
                 return _filter_by_date(await self._my_roster(), start, end)
             return _as_models(_as_own(records), Roster)
         return _filter_by_date(await self._my_roster(), start, end)
@@ -229,7 +231,8 @@ class ReadsMixin:
         """Return all shifts in a date range, optionally scoped to one area.
 
         Runs ``Roster/QUERY`` with a ``Date`` range (inclusive) and an optional
-        ``OperationalUnit`` filter, eager-loading the assigned employee.
+        ``OperationalUnit`` filter, eager-loading the assigned employee. A range holding
+        more shifts than can be read raises: a cut roster would pass for the whole one.
         """
         builder = (
             QueryBuilder()
@@ -243,17 +246,22 @@ class ReadsMixin:
             records = await query_all(self._http, "Roster", builder)
         except DeputyPermissionError as exc:
             raise _manager_only_error("read the whole team's roster") from exc
+        if len(records) >= HARD_LIMIT:
+            raise DeputyError(
+                f"This range holds {HARD_LIMIT} shifts or more, too many to list completely.",
+                hint="Use a shorter date range, or one area at a time.",
+            )
         return _as_models(records, Roster)
 
     async def who_is_working(self, at: datetime | None = None) -> dict[str, Any]:
-        """Reconcile who is working "now" from two independent signals.
+        """Reconcile who is working at an instant (default now) from two independent signals.
 
         Returns a dict with:
 
         * ``at`` — the ISO instant evaluated (UTC).
-        * ``clocked_in`` — ``list[Timesheet]`` with ``IsInProgress`` true whose
-          ``StartTime`` is at or before ``at`` (physically on the clock as of
-          ``at``, not a clock-in that only started afterwards).
+        * ``clocked_in`` — ``list[Timesheet]`` running at ``at``: still in progress and
+          started by then, or, for a past instant, ended after it. Empty for a future
+          instant, which nobody has clocked in for yet.
         * ``rostered_now`` — ``list[Roster]`` whose window contains ``at``, are
           published (drafts excluded), and are not open/unassigned (who is
           *scheduled* to be on).
@@ -262,7 +270,8 @@ class ReadsMixin:
         Scheduled and actual diverge (late clock-in, no-shows); callers decide how
         to combine them.
         """
-        moment = at if at is not None else datetime.now(UTC)
+        current = datetime.now(UTC)
+        moment = at if at is not None else current
         if moment.tzinfo is None:
             moment = moment.replace(tzinfo=UTC)
         now = str(int(moment.timestamp()))
@@ -275,11 +284,22 @@ class ReadsMixin:
             .where("StartTime", "le", now)
             .join(EMPLOYEE_JOIN)
         )
+        ended_builder = (
+            QueryBuilder()
+            .where("StartTime", "le", now)
+            .where("EndTime", "gt", now)
+            .join(EMPLOYEE_JOIN)
+        )
         # Both signals read every employee's timesheets/rosters, so both need a
         # manager/admin access level. A non-admin employee 403s here -> surface the
         # actionable manager-only error instead of a raw permission failure.
         try:
-            clocked_records = await query_all(self._http, "Timesheet", clocked_builder)
+            clocked_records: list[dict[str, Any]] = []
+            if moment <= current:
+                clocked_records = await query_all(self._http, "Timesheet", clocked_builder)
+            if moment < current:
+                ended = await query_all(self._http, "Timesheet", ended_builder)
+                clocked_records += [rec for rec in ended if not rec.get("IsInProgress")]
 
             # The Published filter excludes draft shifts:
             # a drafted-but-unpublished shift is not really "scheduled on" right now.
@@ -365,7 +385,7 @@ class ReadsMixin:
             )
         except DeputyPermissionError as exc:
             raise _manager_only_error("look up another employee's profile") from exc
-        return Employee.model_validate(data)
+        return Employee.from_api(data)
 
     async def _areas_from_my_roster(self) -> list[OperationalUnit]:
         """Derive the distinct areas the caller works from ``/my/roster`` (self-service).
@@ -379,27 +399,30 @@ class ReadsMixin:
         for roster in await self._my_roster():
             obj = (roster.model_extra or {}).get("OperationalUnitObject")
             if isinstance(obj, dict):
-                unit = OperationalUnit.model_validate(obj)
+                unit = OperationalUnit.from_api(obj)
                 if unit.Id is not None and unit.Id not in seen:
                     seen[unit.Id] = unit
             elif roster.OperationalUnit is not None and roster.OperationalUnit not in seen:
                 seen[roster.OperationalUnit] = OperationalUnit(Id=roster.OperationalUnit)
         return sorted(seen.values(), key=lambda unit: (unit.OperationalUnitName or "").lower())
 
+    async def every_operational_unit(self) -> list[OperationalUnit]:
+        """List every area on the install, sorted by name (HTTP 403 for a plain employee)."""
+        builder = QueryBuilder().sort("OperationalUnitName")
+        return _as_models(await query_all(self._http, "OperationalUnit", builder), OperationalUnit)
+
     async def get_operational_units(self) -> list[OperationalUnit]:
         """List areas (operational units), sorted by name.
 
-        Admin path is ``OperationalUnit/QUERY`` (every area on the install). A non-admin
+        Admin path is :meth:`every_operational_unit`. A non-admin
         employee 403s there, so this degrades to the areas the caller actually works,
         derived from the ``OperationalUnitObject`` embedded in ``/my/roster`` — a useful
         self-service answer instead of a permission error.
         """
-        builder = QueryBuilder().sort("OperationalUnitName")
         try:
-            records = await query_all(self._http, "OperationalUnit", builder)
+            return await self.every_operational_unit()
         except DeputyPermissionError:
             return await self._areas_from_my_roster()
-        return _as_models(records, OperationalUnit)
 
     async def search_shifts(
         self,
@@ -499,7 +522,7 @@ class ReadsMixin:
         raw permission error.
         """
         filtered = _filter_by_date(await self._my_timesheets(), start, end)
-        if filtered or start >= _utc_today():
+        if filtered or start >= _today():
             return filtered
         # Empty result over a past window: an admin token can pull deeper history than
         # /my exposes; a non-admin 403s -> degrade to the (empty) self-service data.
@@ -540,7 +563,7 @@ class ReadsMixin:
         ``None`` when the install's ``/me`` does not embed it.
         """
         obj = ((await self.whoami()).model_extra or {}).get("CompanyObject")
-        return Company.model_validate(obj) if isinstance(obj, dict) else None
+        return Company.from_api(obj) if isinstance(obj, dict) else None
 
     async def get_company(self) -> Company:
         """Return the install's primary company/location (timezone source).
@@ -560,4 +583,4 @@ class ReadsMixin:
             records = []
         if not records:
             raise DeputyNotFoundError("No company/location was found for this Deputy install.")
-        return Company.model_validate(records[0])
+        return Company.from_api(records[0])

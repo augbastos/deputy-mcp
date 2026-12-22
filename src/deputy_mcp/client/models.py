@@ -10,8 +10,9 @@ Timestamp semantics (see the read notes, "Date/time & timezone semantics"):
 
 * ``StartTime`` / ``EndTime`` / ``ConfirmTime`` are unix timestamps in **integer UTC
   seconds**. ``EndTime`` is ``None`` while a timesheet is still in progress.
-* ``Date`` is a calendar date string (``YYYY-MM-DD``) for the shift's **local business
-  day** in the install/area timezone.
+* ``Date`` is the shift's **local business day** in the install/area timezone. Deputy
+  documents it with a time and offset (``2022-09-01T00:00:00+10:00``); some answers carry
+  a bare ``YYYY-MM-DD``. Only the first ten characters are the day.
 
 The ``start_dt`` / ``end_dt`` computed properties convert the unix-second fields to
 timezone-aware UTC ``datetime`` objects (or ``None`` when the underlying field is unset).
@@ -21,8 +22,11 @@ Render them in the company's local timezone at the presentation layer, never her
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from typing import Any, Self
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, ValidationError
+
+from deputy_mcp.client.errors import DeputyAPIError
 
 __all__ = [
     "Colleague",
@@ -57,6 +61,21 @@ class DeputyModel(BaseModel):
     """
 
     model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    @classmethod
+    def from_api(cls, data: Any) -> Self:
+        """Validate a raw Deputy record, naming only the bad fields when it does not fit.
+
+        pydantic's own error repeats the record's values, which are personal data.
+        """
+        try:
+            return cls.model_validate(data)
+        except ValidationError as exc:
+            fields = sorted({str(err["loc"][0]) for err in exc.errors() if err["loc"]})
+            where = f" (field: {', '.join(fields)})" if fields else ""
+            raise DeputyAPIError(
+                f"Deputy returned a {cls.__name__} record in an unexpected shape{where}."
+            ) from None
 
 
 class _ShiftLike(DeputyModel):

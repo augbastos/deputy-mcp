@@ -50,8 +50,8 @@ def format_error(exc: DeputyError) -> str:
 
 
 def today() -> date:
-    """Return today's date in UTC (used as a range default)."""
-    return datetime.now(UTC).date()
+    """Return this machine's date, i.e. the user's own today (used as a range default)."""
+    return date.today()
 
 
 def parse_date(value: str | None, default: date) -> date:

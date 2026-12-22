@@ -20,18 +20,16 @@ actionable stderr line and exit code 1 — callers never see a traceback.
 
 Human output and ``--json`` both go through the shared, fastmcp-free
 :mod:`deputy_mcp.render` renderers — the SAME code the MCP server uses — so a
-shift shows the same wall-clock time whichever surface you read it on (there is
-no longer a separate CLI renderer with its own timezone rules). The renderers are
-parameterised by a timezone; the CLI does not spend an extra API call just to
-fetch the install's company timezone, so it renders through that shared path with
-a UTC fallback (``resolve_timezone(None)``), and the output labels the zone
-honestly. Given a company record the identical renderer would show local time.
+shift shows the same wall-clock time whichever surface you read it on. Each Deputy
+record carries its own local offset; for one that does not, the CLI falls back to
+labelled UTC (``resolve_timezone(None)``) rather than spend an API call on it.
 """
 
 from __future__ import annotations
 
 import argparse
 import asyncio
+import io
 import os
 import sys
 from collections.abc import Sequence
@@ -449,7 +447,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _cmd_login(open_browser=not args.no_browser)
     if command == "logout":
         return _cmd_logout()
+    if command == "roster" and args.area is not None and not args.team:
+        parser.error("--area filters the team roster; add --team.")
 
+    # Redirected output on Windows uses the legacy code page, which lacks many letters.
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        sys.stdout.reconfigure(errors="replace")
     try:
         asyncio.run(_run_command(command, args))
     except DeputyError as exc:

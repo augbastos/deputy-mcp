@@ -86,7 +86,7 @@ def _split_prop(line: str) -> tuple[str, dict[str, str], str]:
     for part in parts[1:]:
         if "=" in part:
             key, _, val = part.partition("=")
-            params[key.upper()] = val
+            params[key.upper()] = val.strip('"')
     return name, params, value
 
 
@@ -140,8 +140,8 @@ def parse_ical(text: str) -> list[RosterEvent]:
     """Parse a Deputy iCal feed body into a sorted list of :class:`RosterEvent`.
 
     Only ``VEVENT`` blocks are read; malformed events are skipped rather than raising,
-    so one bad entry never hides the rest of the roster. Events are returned sorted by
-    start time.
+    so one bad entry never hides the rest of the roster, and cancelled ones are not
+    shifts. Events are returned sorted by start time.
     """
     events: list[RosterEvent] = []
     in_event = False
@@ -168,7 +168,7 @@ def parse_ical(text: str) -> list[RosterEvent]:
 def _build_event(props: dict[str, tuple[str, dict[str, str]]]) -> RosterEvent | None:
     """Build a RosterEvent from collected VEVENT properties, or None if unusable."""
     dtstart = props.get("DTSTART")
-    if dtstart is None:
+    if dtstart is None or props.get("STATUS", ("",))[0].strip().upper() == "CANCELLED":
         return None
     try:
         start, all_day = _parse_dt(dtstart[0], dtstart[1])
@@ -307,6 +307,12 @@ class IcalRosterSource:
 
             status = response.status_code
             if status < 400:
+                if "BEGIN:VCALENDAR" not in response.text.upper():
+                    raise DeputyFeedError(
+                        "Your Deputy iCal roster feed answered with something that is not a "
+                        "calendar.",
+                        status_code=status,
+                    )
                 return response.text
             if status in _RETRY_STATUSES and attempt < self._max_retries:
                 await self._sleep(self._backoff_delay(attempt, _retry_after(response)))

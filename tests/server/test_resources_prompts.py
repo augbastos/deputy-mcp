@@ -7,7 +7,7 @@ driven through the real :class:`fastmcp.Client`.
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import date, timedelta
 from typing import Any
 
 import httpx
@@ -15,8 +15,10 @@ import pytest
 import respx
 from fastmcp import Client
 
-from deputy_mcp.server import create_server
+from deputy_mcp.server import _read_helpers, create_server
 from deputy_mcp.server.resources import _week_bounds
+
+from . import tool_text
 
 pytestmark = pytest.mark.usefixtures("config")
 
@@ -117,3 +119,36 @@ async def test_coverage_check_prompt_embeds_date() -> None:
     assert "2026-07-20" in text
     assert "deputy_get_team_roster" in text
     assert "deputy_search_shifts" in text
+
+
+# --------------------------------------------------------------------------- #
+# What an employee account cannot see is said, not shown as "no shifts"
+# --------------------------------------------------------------------------- #
+async def test_employee_is_told_that_past_shifts_are_not_available(
+    deputy_api: respx.MockRouter, make_whoami: Any
+) -> None:
+    deputy_api.get("/me").mock(return_value=httpx.Response(200, json=make_whoami()))
+    deputy_api.get("/my/roster").mock(return_value=httpx.Response(200, json=[]))
+    deputy_api.post(path__regex=r"/QUERY$").mock(return_value=httpx.Response(403))
+    today = date.today()
+    past = {"start_date": str(today - timedelta(days=7)), "end_date": str(today)}
+    async with Client(create_server()) as client:
+        upcoming = tool_text(await client.call_tool("deputy_get_my_roster", {}))
+        text = tool_text(await client.call_tool("deputy_get_my_roster", past))
+    note = "only returns upcoming shifts"
+    assert note in text
+    assert note not in upcoming
+
+
+def test_default_dates_follow_the_calendar_of_the_machine(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Monday morning in Sydney is still Sunday in UTC; "this week" must be the new one.
+    class _Monday(date):
+        @classmethod
+        def today(cls) -> date:
+            return date(2026, 12, 21)
+
+    monkeypatch.setattr(_read_helpers, "date", _Monday)
+    assert _read_helpers.today() == date(2026, 12, 21)
+    assert _week_bounds(0) == (date(2026, 12, 21), date(2026, 12, 27))

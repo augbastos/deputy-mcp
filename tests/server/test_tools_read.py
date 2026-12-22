@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
+from datetime import date
 from typing import Any
 
 import httpx
@@ -644,3 +645,22 @@ async def test_invalid_date_argument_is_actionable(
     text = tool_text(result)
     assert "Invalid date" in text
     assert "YYYY-MM-DD" in text
+
+
+async def test_open_shift_search_starts_today_unless_dates_are_given(
+    deputy_env: dict[str, str], deputy_api: respx.MockRouter
+) -> None:
+    # Sorted by start time, an unbounded search fills its first page with old shifts.
+    deputy_api.get("/me").mock(return_value=httpx.Response(200, json={"EmployeeId": 101}))
+    query = deputy_api.post("/resource/Roster/QUERY")
+    query.mock(return_value=httpx.Response(200, json=[]))
+    deputy_api.post(path__regex=r"/QUERY$").mock(return_value=httpx.Response(200, json=[]))
+    async with Client(create_server()) as client:
+        await client.call_tool("deputy_search_shifts", {"open_only": True})
+        default = json.loads(query.calls.last.request.content)["search"].values()
+        await client.call_tool(
+            "deputy_search_shifts", {"open_only": True, "end_date": "2021-01-31"}
+        )
+        dated = json.loads(query.calls.last.request.content)["search"].values()
+    assert {"field": "Date", "type": "ge", "data": date.today().isoformat()} in default
+    assert not any(cond["type"] == "ge" for cond in dated)

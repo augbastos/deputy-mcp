@@ -239,3 +239,15 @@ def test_only_unfilled_bundle_settings_fail_with_the_no_credentials_error() -> N
                 "DEPUTY_BASE_URL": "${user_config.base_url}",
             }
         )
+
+
+@pytest.mark.parametrize("copied", ["/#roster", "/exec/devapp/oauth_clients?x=1", "/api/v1/"])
+def test_base_url_copied_from_the_browser_keeps_only_the_origin(copied: str) -> None:
+    config = DeputyConfig.from_env(_base_env(DEPUTY_BASE_URL=INSTALL_BASE + copied))
+    assert config.base_url == INSTALL_BASE
+
+
+def test_webcal_calendar_link_is_read_over_https() -> None:
+    link = "webcal://cloud-nine-cafe.eu.deputy.com/ical/fictional.ics"
+    config = DeputyConfig.from_env({"DEPUTY_CALENDAR_URL": link})
+    assert config.calendar_url_value() == link.replace("webcal://", "https://")

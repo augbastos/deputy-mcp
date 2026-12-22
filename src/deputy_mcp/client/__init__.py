@@ -12,7 +12,7 @@ MCP-free by design.
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import UTC, date
 from types import TracebackType
 from typing import Any, Literal
 
@@ -45,7 +45,7 @@ from deputy_mcp.client.models import (
 from deputy_mcp.client.reads import EMPLOYEE_JOIN, ReadsMixin
 from deputy_mcp.client.writes import WritesMixin
 from deputy_mcp.config import DeputyConfig
-from deputy_mcp.token_store import resolve_token_store
+from deputy_mcp.token_store import OAuthTokens, resolve_token_store
 
 __all__ = [
     "EMPLOYEE_JOIN",
@@ -85,9 +85,6 @@ class DeputyClient(ReadsMixin, WritesMixin):
         async with DeputyClient.from_env() as client:
             me = await client.whoami()
 
-    The caller's own employee id (resolved from ``whoami``) is cached after the
-    first lookup and reused by ``next_shift``/write operations that act "as me".
-
     The client operates in one of two modes (see :attr:`DeputyConfig.mode`):
 
     * **api** — an authenticated :class:`~deputy_mcp.client.http.DeputyHTTP` transport
@@ -117,7 +114,6 @@ class DeputyClient(ReadsMixin, WritesMixin):
           is held instead and ``_http`` raises the iCal-only error on use.
         """
         self._config = config
-        self._own_employee_id: int | None = None
         self._transport: DeputyHTTP | None = None
         self._ical_source: IcalRosterSource | None = None
         if config.auth_kind == "static":
@@ -166,6 +162,12 @@ class DeputyClient(ReadsMixin, WritesMixin):
     @_http.setter
     def _http(self, value: DeputyHTTP) -> None:
         self._transport = value
+
+    def use_tokens(self, tokens: OAuthTokens) -> None:
+        """Act as the account that just signed in (no-op unless OAuth is the active mode)."""
+        if self._config.auth_kind == "oauth":
+            self._http.apply_tokens(tokens)
+            self.upcoming_shifts_only = False
 
     def _ical_only_error(self) -> DeputyError:
         """The error raised when an API-only capability is used in iCal mode."""
@@ -241,6 +243,8 @@ def _roster_from_event(event: RosterEvent) -> Roster:
     an assigned shift on the caller's own calendar. Because a personal feed is always the
     subscriber's own roster, the employee join is set to "You" so renderers read the owner
     rather than "Unassigned". The stable ``UID`` is preserved as extra for traceability.
+    An event that names its timezone keeps its local times; one given in UTC says nothing
+    about the workplace's clock, so it stays UTC.
     """
     start_unix = int(event.start.timestamp())
     end_unix = int(event.end.timestamp()) if event.end is not None else None
@@ -259,6 +263,9 @@ def _roster_from_event(event: RosterEvent) -> Roster:
         # "You" so the renderer never shows "Unassigned" for the caller's own shifts.
         EMPLOYEE_JOIN: {"DisplayName": "You"},
     }
+    if event.start.tzinfo is not UTC:
+        data["StartTimeLocalized"] = event.start.isoformat()
+        data["EndTimeLocalized"] = event.end.isoformat() if event.end is not None else None
     if area_label:
         data["OperationalUnitObject"] = {"OperationalUnitName": area_label}
     if event.uid:

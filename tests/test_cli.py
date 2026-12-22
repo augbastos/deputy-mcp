@@ -9,6 +9,7 @@ exit code 1, and that ``serve`` launches the server on stdio without polluting s
 
 from __future__ import annotations
 
+import io
 import json
 from typing import Any
 
@@ -335,3 +336,26 @@ def test_serve_config_error_exits_1(
     monkeypatch.setattr(server_pkg, "create_server", _boom)
     assert cli.main(["serve"]) == 1
     assert "deputy-mcp error:" in capsys.readouterr().err
+
+
+def test_roster_area_without_team_is_refused(capsys: pytest.CaptureFixture[str]) -> None:
+    # --area only filters the team roster; ignoring it would show the wrong shifts.
+    with pytest.raises(SystemExit) as excinfo:
+        cli.main(["roster", "--area", "11"])
+    assert excinfo.value.code == 2
+    assert "--team" in capsys.readouterr().err
+
+
+def test_a_name_the_output_encoding_lacks_does_not_crash(
+    monkeypatch: pytest.MonkeyPatch, models: dict[str, Any], make_roster: PayloadFactory
+) -> None:
+    # Redirected output on Windows uses the legacy code page, which has no "\u0141".
+    shift = Roster.model_validate(
+        make_roster(EmployeeObject={"Id": 5, "DisplayName": "\u0141ukasz Nowak"})
+    )
+    _install(monkeypatch, FakeClient(rosters=[shift]))
+    out = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
+    monkeypatch.setattr("sys.stdout", out)
+    assert cli.main(["roster", "--team"]) == 0
+    out.flush()
+    assert b"?ukasz Nowak" in out.buffer.getvalue()  # type: ignore[attr-defined]

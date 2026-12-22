@@ -14,13 +14,13 @@ so they reuse the process-wide Deputy client.
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, timedelta
 from typing import TYPE_CHECKING, Any
 
 from deputy_mcp.client import DeputyClient, DeputyError
-from deputy_mcp.server._read_helpers import format_error
+from deputy_mcp.server._read_helpers import format_error, today
 from deputy_mcp.server.formatting import render_roster_list
-from deputy_mcp.server.tools_read import resolve_client_timezone
+from deputy_mcp.server.tools_read import missing_past_note, resolve_client_timezone
 
 if TYPE_CHECKING:
     from fastmcp import FastMCP
@@ -33,8 +33,8 @@ ClientProvider = Callable[[], DeputyClient]
 
 def _week_bounds(offset_weeks: int) -> tuple[date, date]:
     """Return the Monday-Sunday bounds of the week ``offset_weeks`` from now."""
-    today = datetime.now(UTC).date()
-    monday = today - timedelta(days=today.weekday()) + timedelta(weeks=offset_weeks)
+    now = today()
+    monday = now - timedelta(days=now.weekday()) + timedelta(weeks=offset_weeks)
     return monday, monday + timedelta(days=6)
 
 
@@ -47,7 +47,9 @@ async def _render_week(client: DeputyClient, offset_weeks: int, label: str) -> s
     except DeputyError as exc:
         return f"### {label}\n\nCould not load roster.\n{format_error(exc)}"
     title = f"{label} ({start.isoformat()} to {end.isoformat()})"
-    return render_roster_list(rosters, tz, tz_label, title=title)
+    return render_roster_list(
+        rosters, tz, tz_label, title=title, note=missing_past_note(client, start)
+    )
 
 
 def register(mcp: FastMCP[Any], get_client: ClientProvider) -> None:

@@ -26,7 +26,7 @@ routine, so an extra prompt there would add friction without adding protection.
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import TYPE_CHECKING, Annotated, Any
 
 from fastmcp import Context
@@ -151,11 +151,16 @@ def register(mcp: FastMCP[Any], get_client: ClientProvider) -> None:
     async def deputy_set_unavailability(
         start: Annotated[
             str,
-            Field(description="Window start, ISO 8601, e.g. 2026-07-20T09:00:00 or with offset."),
+            Field(
+                description=(
+                    "Window start, ISO 8601 with the workplace's UTC offset, "
+                    "e.g. 2026-07-20T09:00:00+01:00."
+                )
+            ),
         ],
         end: Annotated[
             str,
-            Field(description="Window end, ISO 8601; must be after start."),
+            Field(description="Window end, same format; must be after start."),
         ],
         reason: Annotated[
             str | None,
@@ -176,8 +181,9 @@ def register(mcp: FastMCP[Any], get_client: ClientProvider) -> None:
         """Record an unavailability window for the signed-in user.
 
         Submits an approved unavailability (one-off, or recurring when ``repeat`` is
-        given). Times are ISO 8601; a value without a timezone offset is treated as
-        UTC. The end must be strictly after the start.
+        given). Times are ISO 8601 and need the workplace's UTC offset on that date; the
+        user's shifts show it (deputy_get_my_roster), or ask the user. The end must be
+        strictly after the start.
 
         When NOT to use: to view your schedule (use deputy_get_my_roster), to give
         away one shift you are already rostered on (use
@@ -398,7 +404,7 @@ def _md_clock_out(data: dict[str, Any]) -> str:
 # --------------------------------------------------------------------------- #
 def _format_error(exc: DeputyError) -> str:
     """Render a :class:`DeputyError` as a short, actionable string for the model."""
-    lines = [f"Deputy write did not complete: {exc.message}"]
+    lines = [f"Deputy write was not confirmed: {exc.message}"]
     if exc.hint:
         lines.append(f"Hint: {exc.hint}")
     return redact("\n".join(lines))
@@ -407,16 +413,20 @@ def _format_error(exc: DeputyError) -> str:
 def _parse_iso(value: str, field: str) -> datetime:
     """Parse an ISO 8601 date-time argument, raising an actionable error on failure."""
     try:
-        return datetime.fromisoformat(value)
+        parsed = datetime.fromisoformat(value)
     except ValueError as exc:
         raise DeputyError(
             f"Could not parse {field} as an ISO 8601 date-time: {value!r}.",
-            hint="Use e.g. 2026-07-20T09:00:00 or 2026-07-20T09:00:00+01:00.",
+            hint="Use e.g. 2026-07-20T09:00:00+01:00.",
         ) from exc
+    if parsed.tzinfo is None:
+        raise DeputyError(
+            f"The {field} time {value!r} has no UTC offset, so the hour is ambiguous.",
+            hint="Add the workplace's offset on that date, e.g. 2026-07-20T09:00:00+01:00.",
+        )
+    return parsed
 
 
 def _to_unix(moment: datetime) -> int:
-    """Convert a datetime to unix seconds (a naive value is treated as UTC)."""
-    if moment.tzinfo is None:
-        moment = moment.replace(tzinfo=UTC)
+    """Convert an aware datetime to unix seconds."""
     return int(moment.timestamp())

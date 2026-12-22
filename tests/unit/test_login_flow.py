@@ -25,7 +25,7 @@ import pytest
 import respx
 
 from deputy_mcp import oauth
-from deputy_mcp.client.errors import DeputyAuthError, DeputyConfigError
+from deputy_mcp.client.errors import DeputyAuthError, DeputyConfigError, DeputyError
 from deputy_mcp.config import DeputyConfig
 from deputy_mcp.oauth import TOKEN_URL, run_login_flow
 from deputy_mcp.token_store import FileTokenStore
@@ -141,3 +141,61 @@ async def test_run_login_flow_requires_client_credentials(tmp_path: Path) -> Non
     )
     with pytest.raises(DeputyConfigError):
         await run_login_flow(config)
+
+
+async def test_run_login_flow_survives_an_idle_browser_connection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Browsers open speculative connections that never send a request; one of those must
+    # not block the callback that follows it.
+    port = _free_port()
+    config = _oauth_config(port, tmp_path / "token.json")
+    fire = _callback_firer()
+    idle: list[socket.socket] = []
+
+    def _open(authorize_url: str) -> bool:
+        idle.append(socket.create_connection(("localhost", port), timeout=5))
+        return fire(authorize_url)
+
+    monkeypatch.setattr("webbrowser.open", _open)
+    body = {
+        "access_token": "a",
+        "refresh_token": "r",
+        "expires_in": 60,
+        "endpoint": _INSTALL_ORIGIN,
+    }
+    try:
+        with respx.mock(assert_all_called=False) as router:
+            router.post(TOKEN_URL).mock(return_value=httpx.Response(200, json=body))
+            tokens = await run_login_flow(config)
+    finally:
+        for sock in idle:
+            sock.close()
+    assert tokens.access_token == "a"
+
+
+async def test_run_login_flow_shows_the_link_when_no_browser_opens(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config = _oauth_config(_free_port(), tmp_path / "token.json")
+    monkeypatch.setattr(oauth, "_CALLBACK_TIMEOUT_S", 0.1)
+    monkeypatch.setattr("webbrowser.open", lambda _url: False)
+    with pytest.raises(DeputyAuthError, match="Timed out"):
+        await run_login_flow(config)
+    assert oauth.AUTHORIZE_URL in capsys.readouterr().out
+
+
+async def test_a_second_login_on_a_busy_port_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Windows lets two sockets share a port when both ask for address reuse, so the
+    # callback (and the authorization code) could land in the wrong process.
+    monkeypatch.setattr(oauth, "_CALLBACK_TIMEOUT_S", 0.1)
+    monkeypatch.setattr("webbrowser.open", lambda _url: True)
+    port = _free_port()
+    first = oauth._CallbackServer(("localhost", port), oauth._CallbackHandler)
+    try:
+        with pytest.raises(DeputyError, match="Could not start the loopback login server"):
+            await run_login_flow(_oauth_config(port, tmp_path / "token.json"))
+    finally:
+        first.server_close()
