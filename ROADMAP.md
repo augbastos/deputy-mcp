@@ -6,17 +6,9 @@ What Deputy MCP may do next. Nothing here ships today; for current behaviour see
 
 ## Validation gaps to close first
 
-The self-service reads, OAuth login and employee-level permission handling have been
-validated against a live Deputy install with an employee account. These have not:
+The self-service reads, OAuth login, employee-level permission handling, manager reads
+and write tools have been exercised against a live Deputy install. These have not:
 
-- **Manager-level reads.** Team roster, who is working, employee lookup and shift search
-  have only been seen returning their permission error. The QUERY association name
-  used to attach employee names (`EmployeeObject`) is Deputy's documented example and
-  is probed by the live suite, but still needs a manager or admin token to confirm.
-- **Write tools.** Clock in/out, unavailability and open-shift claims are
-  built on Deputy's documented `/supervise` and Resource endpoints and are covered by
-  mocked tests only. They should be exercised against a trial install before anyone
-  relies on them.
 - **OAuth refresh.** 0.2.0 moved refreshes to the install-scoped token endpoint Deputy
   documents. The next live run should confirm a full 24-hour refresh and rotation cycle.
 - **Rate limits and error bodies.** Deputy documents neither. Retry and backoff are
@@ -48,9 +40,9 @@ businesses would benefit from named installs selected per call. OAuth already re
 each install's endpoint, so the work is mostly a keyed client pool and a per-install
 entry in the token store.
 
-## Streamable HTTP transport
+## Remote deployment
 
-stdio suits a desktop client. A remote deployment would use MCP's Streamable HTTP
-transport with MCP authorization in front of it, so that the Deputy OAuth token never
-reaches the MCP client. FastMCP 4 provides both; the open questions are hosting and
+stdio and local HTTP serve one person on one machine. A remote deployment would put MCP
+authorization in front of the HTTP transport, so that the Deputy OAuth token never
+reaches the MCP client. FastMCP 4 provides it; the open questions are hosting and
 per-user token isolation.
