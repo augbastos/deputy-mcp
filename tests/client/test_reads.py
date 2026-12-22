@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import AsyncIterator, Callable
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import httpx
@@ -35,6 +35,7 @@ from deputy_mcp.client import (
     Colleague,
     DeputyClient,
     DeputyConfig,
+    DeputyError,
     DeputyNotFoundError,
     DeputyPermissionError,
 )
@@ -152,7 +153,7 @@ async def test_get_my_roster_uses_my_roster_endpoint(
 ) -> None:
     # A current/future window is answered purely from /my/roster (future-only bare array),
     # filtered client-side; the admin Roster/QUERY is never touched.
-    monkeypatch.setattr(reads_module, "_utc_today", lambda: date(2021, 1, 1))
+    monkeypatch.setattr(reads_module, "_today", lambda: date(2021, 1, 1))
     my_route = deputy_api.get("/my/roster").mock(
         return_value=httpx.Response(
             200,
@@ -179,7 +180,7 @@ async def test_get_my_roster_falls_back_to_my_roster_on_query_403(
 ) -> None:
     # A window reaching into the past tries the admin Roster/QUERY; a non-admin employee
     # 403s there, and the "my week" case degrades to /my/roster instead of surfacing 403.
-    monkeypatch.setattr(reads_module, "_utc_today", lambda: date(2021, 1, 10))
+    monkeypatch.setattr(reads_module, "_today", lambda: date(2021, 1, 10))
     deputy_api.get("/me").mock(return_value=httpx.Response(200, json=_me_payload()))
     query = deputy_api.post("/resource/Roster/QUERY").mock(
         return_value=httpx.Response(403, json=_OBJECT_DENIED)
@@ -191,6 +192,12 @@ async def test_get_my_roster_falls_back_to_my_roster_on_query_403(
     assert [r.Id for r in result] == [5]
     assert query.called  # the admin path was attempted
     assert my_route.called  # then it degraded to the self-service feed
+    assert client.upcoming_shifts_only
+
+    # Access was raised while the server ran: the history is complete again.
+    query.mock(return_value=httpx.Response(200, json=[make_roster(Id=5)]))
+    await client.get_my_roster(date(2021, 1, 1), date(2021, 1, 30))
+    assert not client.upcoming_shifts_only
 
 
 async def test_get_my_roster_past_window_queries_by_own_id(
@@ -201,7 +208,7 @@ async def test_get_my_roster_past_window_queries_by_own_id(
 ) -> None:
     # For an admin token the past window resolves via Roster/QUERY scoped to the caller's
     # own id (101, from /me), with the documented Date range + Employee join.
-    monkeypatch.setattr(reads_module, "_utc_today", lambda: date(2021, 1, 10))
+    monkeypatch.setattr(reads_module, "_today", lambda: date(2021, 1, 10))
     deputy_api.get("/me").mock(return_value=httpx.Response(200, json=_me_payload()))
     route = deputy_api.post("/resource/Roster/QUERY").mock(
         return_value=httpx.Response(
@@ -237,7 +244,7 @@ async def test_get_my_timesheets_uses_my_timesheets_endpoint(
     make_timesheet: PayloadFactory,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(reads_module, "_utc_today", lambda: date(2021, 1, 1))
+    monkeypatch.setattr(reads_module, "_today", lambda: date(2021, 1, 1))
     my_route = deputy_api.get("/my/timesheets").mock(
         return_value=httpx.Response(
             200,
@@ -263,7 +270,7 @@ async def test_get_my_timesheets_past_empty_falls_back_to_query(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # Nothing in /my for a past window -> an admin can pull deeper history via QUERY.
-    monkeypatch.setattr(reads_module, "_utc_today", lambda: date(2021, 2, 1))
+    monkeypatch.setattr(reads_module, "_today", lambda: date(2021, 2, 1))
     deputy_api.get("/my/timesheets").mock(return_value=httpx.Response(200, json=[]))
     deputy_api.get("/me").mock(return_value=httpx.Response(200, json=_me_payload()))
     route = deputy_api.post("/resource/Timesheet/QUERY").mock(
@@ -290,7 +297,7 @@ async def test_get_my_timesheets_query_403_degrades_to_my_data(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # A non-admin 403 on the history QUERY must NOT surface; it degrades to /my (empty).
-    monkeypatch.setattr(reads_module, "_utc_today", lambda: date(2021, 2, 1))
+    monkeypatch.setattr(reads_module, "_today", lambda: date(2021, 2, 1))
     deputy_api.get("/my/timesheets").mock(return_value=httpx.Response(200, json=[]))
     deputy_api.get("/me").mock(return_value=httpx.Response(200, json=_me_payload()))
     deputy_api.post("/resource/Timesheet/QUERY").mock(
@@ -510,7 +517,7 @@ async def test_who_is_working_queries_both_signals(
     assert [t.Id for t in result["clocked_in"]] == [7001]
     assert [r.Id for r in result["rostered_now"]] == [9001]
 
-    assert _posted_body(ts_route) == {
+    assert json.loads(ts_route.calls[0].request.content) == {
         "search": {
             "s1": {"field": "IsInProgress", "type": "eq", "data": True},
             "s2": {"field": "StartTime", "type": "le", "data": now},
@@ -805,3 +812,79 @@ async def test_next_shift_self_none_when_no_future_shift(
     monkeypatch.setattr(reads_module, "_now_unix", lambda _at: "1700000000")
     deputy_api.get("/my/roster").mock(return_value=httpx.Response(200, json=[]))
     assert await client.next_shift() is None
+
+
+# -- answers that would otherwise be silently wrong or incomplete ------------
+
+
+async def test_who_is_working_in_the_past_includes_people_who_have_clocked_out(
+    client: DeputyClient, deputy_api: respx.MockRouter, make_timesheet: PayloadFactory
+) -> None:
+    still_on = make_timesheet(Id=7001, EndTime=None, IsInProgress=True)
+    ended = make_timesheet(Id=7002, IsInProgress=False)
+    on_leave = make_timesheet(Id=7003, IsInProgress=False, LeaveId=5)
+    discarded = make_timesheet(Id=7004, IsInProgress=False, Discarded=True)
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        fields = {c["field"] for c in json.loads(request.content)["search"].values()}
+        # Deputy may hold an EndTime on a running timesheet: it must not be listed twice.
+        spanning = [still_on, ended, on_leave, discarded]
+        return httpx.Response(200, json=spanning if "EndTime" in fields else [still_on])
+
+    deputy_api.post("/resource/Timesheet/QUERY").mock(side_effect=answer)
+    deputy_api.post("/resource/Roster/QUERY").mock(return_value=httpx.Response(200, json=[]))
+    result = await client.who_is_working(at=datetime(2021, 1, 1, 4, 0, tzinfo=UTC))
+    assert [t.Id for t in result["clocked_in"]] == [7001, 7002]
+
+
+async def test_who_is_working_in_the_future_lists_only_the_schedule(
+    client: DeputyClient, deputy_api: respx.MockRouter, make_roster: PayloadFactory
+) -> None:
+    timesheets = deputy_api.post("/resource/Timesheet/QUERY")
+    deputy_api.post("/resource/Roster/QUERY").mock(
+        return_value=httpx.Response(200, json=[make_roster(Id=9001)])
+    )
+    result = await client.who_is_working(at=datetime.now(UTC) + timedelta(days=7))
+    assert result["clocked_in"] == [] and timesheets.call_count == 0
+    assert [r.Id for r in result["rostered_now"]] == [9001]
+
+
+async def test_team_roster_past_the_record_limit_is_refused_not_cut(
+    client: DeputyClient, deputy_api: respx.MockRouter
+) -> None:
+    page = [{"Id": i, "StartTime": i, "EndTime": i + 1} for i in range(500)]
+    deputy_api.post("/resource/Roster/QUERY").mock(return_value=httpx.Response(200, json=page))
+    with pytest.raises(DeputyError, match="2000") as excinfo:
+        await client.get_team_roster(date(2026, 1, 1), date(2026, 12, 31))
+    assert "shorter date range" in str(excinfo.value)
+
+
+async def test_unreadable_record_is_a_deputy_error_without_its_values(
+    client: DeputyClient, deputy_api: respx.MockRouter
+) -> None:
+    deputy_api.get("/my/colleague").mock(
+        return_value=httpx.Response(200, json=[{"IsSameWorkplace": "private-value"}])
+    )
+    with pytest.raises(DeputyError, match="Colleague") as excinfo:
+        await client.get_my_colleagues()
+    assert "private-value" not in str(excinfo.value)
+
+
+async def test_whoami_with_an_empty_answer_is_a_deputy_error(
+    client: DeputyClient, deputy_api: respx.MockRouter
+) -> None:
+    deputy_api.get("/me").mock(return_value=httpx.Response(200))
+    with pytest.raises(DeputyError, match="WhoAmI"):
+        await client.whoami()
+
+
+@pytest.mark.parametrize("path", ["/my/roster", "/my/timesheets"])
+async def test_last_day_is_kept_when_date_carries_a_time(
+    path: str, client: DeputyClient, deputy_api: respx.MockRouter
+) -> None:
+    # Deputy documents Date as "2022-09-01T00:00:00+10:00", not a bare YYYY-MM-DD.
+    day = date.today() + timedelta(days=1)
+    record = {"Id": 5, "Date": f"{day}T00:00:00+10:00", "StartTime": 1, "EndTime": 2}
+    deputy_api.get(path).mock(return_value=httpx.Response(200, json=[record]))
+    read = client.get_my_roster if path == "/my/roster" else client.get_my_timesheets
+    assert [item.Id for item in await read(day, day)] == [5]

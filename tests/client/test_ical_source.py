@@ -269,3 +269,31 @@ async def test_cache_disabled_when_ttl_zero() -> None:
         assert route.call_count == 2  # no caching -> every read refetches
     finally:
         await src.aclose()
+
+
+# -- feeds that would otherwise be misread -----------------------------------
+
+
+@respx.mock
+async def test_a_page_that_is_not_a_calendar_is_an_error_not_an_empty_roster(
+    source: IcalRosterSource,
+) -> None:
+    respx.get(FAKE_CAL_URL).mock(return_value=httpx.Response(200, text="<html>Sign in</html>"))
+    with pytest.raises(DeputyFeedError) as excinfo:
+        await source.next()
+    assert _TOKEN_MARKER not in str(excinfo.value)
+
+
+@respx.mock
+async def test_a_cancelled_event_is_not_a_shift(source: IcalRosterSource) -> None:
+    feed = FUTURE_FEED.replace("SUMMARY:", "STATUS:CANCELLED\r\nSUMMARY:")
+    respx.get(FAKE_CAL_URL).mock(return_value=_cal(feed))
+    assert await source.next() is None
+
+
+@respx.mock
+async def test_a_quoted_timezone_is_honoured(source: IcalRosterSource) -> None:
+    feed = SAMPLE_FEED.replace("TZID=Europe/Dublin", 'TZID="Europe/Dublin"')
+    respx.get(FAKE_CAL_URL).mock(return_value=_cal(feed))
+    [event] = await source.get_roster(date(2026, 7, 22), date(2026, 7, 22))
+    assert event.start == datetime(2026, 7, 22, 8, 0, tzinfo=UTC)

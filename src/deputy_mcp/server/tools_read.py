@@ -23,7 +23,7 @@ the client :attr:`~deputy_mcp.client.DeputyClient.mode`:
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import timedelta, tzinfo
+from datetime import date, timedelta, tzinfo
 from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from pydantic import Field
@@ -66,7 +66,7 @@ if TYPE_CHECKING:
     from fastmcp import FastMCP
     from mcp.types import ToolAnnotations
 
-__all__ = ["register", "resolve_client_timezone"]
+__all__ = ["missing_past_note", "register", "resolve_client_timezone"]
 
 #: A zero-argument provider returning the process-wide Deputy client.
 ClientProvider = Callable[[], DeputyClient]
@@ -85,7 +85,7 @@ _ICAL_DESCRIPTIONS = {
     "deputy_get_my_roster": (
         "List your own shifts in a date range from your personal Deputy calendar feed. "
         "Defaults to today through the next 7 days; dates are ISO YYYY-MM-DD. Times are "
-        "shown in UTC in this mode.\n\n"
+        "local when the feed names a timezone, otherwise UTC.\n\n"
         "When NOT to use: for only the single next shift (use deputy_next_shift).\n\n"
         'Returns markdown (a shift list) or, with response_format="json", a list of Roster '
         "records."
@@ -124,6 +124,16 @@ async def resolve_client_timezone(client: DeputyClient) -> tuple[tzinfo, str]:
     except DeputyError:
         company = None
     return resolve_timezone(company)
+
+
+def missing_past_note(client: DeputyClient, start: date) -> str | None:
+    """Say that past shifts are missing when Deputy hides them from this user."""
+    if client.upcoming_shifts_only and start < today():
+        return (
+            "Deputy only returns upcoming shifts at your access level, so shifts before today "
+            "are missing here. For past work use deputy_get_my_timesheets."
+        )
+    return None
 
 
 def _read_only_annotations(title: str) -> ToolAnnotations:
@@ -281,11 +291,12 @@ def register(
     ) -> str:
         """List the signed-in user's own upcoming shifts in a date range.
 
-        Defaults to today through the next 7 days, computed in UTC; dates are ISO
-        YYYY-MM-DD.
+        Defaults to today through the next 7 days; dates are ISO YYYY-MM-DD.
 
-        Works at any Deputy access level. Prefer it over deputy_get_team_roster or
-        deputy_search_shifts whenever the question is about the signed-in user's own shifts.
+        Works at any Deputy access level, but Deputy gives a plain employee only upcoming
+        shifts: a past date range can come back empty although shifts existed. Prefer it
+        over deputy_get_team_roster or deputy_search_shifts whenever the question is about
+        the signed-in user's own shifts.
 
         When NOT to use: for other people's shifts (use deputy_get_team_roster) or for
         worked time (use deputy_get_my_timesheets) — this returns your scheduled shifts.
@@ -304,7 +315,9 @@ def register(
             # OperationalUnit/QUERY for most employees) is spent here.
             return render(
                 rosters,
-                lambda: render_roster_list(rosters, tz, label, title=title),
+                lambda: render_roster_list(
+                    rosters, tz, label, title=title, note=missing_past_note(client, start)
+                ),
                 response_format,
             )
         except DeputyError as exc:
@@ -378,8 +391,8 @@ def _register_api_tools(
         Needs a manager or administrator access level in Deputy.
 
         Pass a single 'date' for one day, or 'start_date'/'end_date' for a range
-        (defaults to today through +7 days, computed in UTC). 'area_id' filters to one
-        operational unit.
+        (defaults to today through +7 days). 'area_id' filters to one operational unit. A
+        range with too many shifts to list completely is refused; shorten it.
 
         When NOT to use: to see who is actually clocked in right now (use
         deputy_who_is_working) — this lists the schedule, not live attendance.
@@ -416,8 +429,9 @@ def _register_api_tools(
         Needs a manager or administrator access level in Deputy.
 
         Reconciles two signals — who is clocked in (actual timesheets) and who is
-        rostered on (schedule window). 'at' is an optional ISO datetime; it defaults to
-        now (UTC).
+        rostered on (schedule window). 'at' is an optional ISO datetime and defaults to
+        now; give it an offset (2026-07-18T14:30+01:00), or it is read as UTC. For a future
+        instant only the schedule can answer.
 
         When NOT to use: for a whole day's or week's schedule (use
         deputy_get_team_roster) — this is a single-instant snapshot.
@@ -449,14 +463,13 @@ def _register_api_tools(
 
         Needs a manager or administrator access level in Deputy.
 
-        Returns each match's documented profile fields (status, location, role id). A
+        Returns each match's documented profile fields (status, location id, role id). A
         name may match several people; every match is listed with its id so you can
         follow up by id.
 
         When NOT to use: to find someone's shifts (use deputy_search_shifts or
         deputy_next_shift), or to list the people you work with at any access level (use
-        deputy_get_my_colleagues) — this returns profiles, not schedules. Use
-        deputy_get_areas to translate location/area ids into names.
+        deputy_get_my_colleagues) — this returns profiles, not schedules.
 
         Returns markdown (an employee list with ids) or, with response_format="json", a
         list of profiles with the same facts: Id, DisplayName, FirstName, LastName, Active,
@@ -469,11 +482,10 @@ def _register_api_tools(
                 employees = [await client.get_employee(int(ref))]
             else:
                 employees = await client.get_employees(search=ref)
-            areas = await _area_map(client)
             title = f"Employee info for '{name_or_id}'"
             return render(
                 employees,
-                lambda: render_employee_list(employees, title=title, areas=areas),
+                lambda: render_employee_list(employees, title=title),
                 response_format,
             )
         except DeputyError as exc:
@@ -494,7 +506,8 @@ def _register_api_tools(
 
         Needs a manager or administrator access level in Deputy.
 
-        'open_only' finds shifts nobody is assigned to yet. 'limit'/'offset' page the
+        'open_only' finds shifts nobody is assigned to yet (so 'employee' is ignored), from
+        today on unless you give a date; each shows its shift id. 'limit'/'offset' page the
         results (max 500 per page). A name given as 'employee' must resolve to exactly
         one active person; otherwise the matches are listed for you to retry by id.
 
@@ -510,6 +523,8 @@ def _register_api_tools(
             employee_id = None if open_only else await client.resolve_employee_id(employee)
             start = opt_date(start_date)
             end = opt_date(end_date)
+            if open_only and start is None and end is None:
+                start = today()
             rosters = await client.search_shifts(
                 employee_id=employee_id,
                 opunit_id=area_id,
@@ -580,8 +595,9 @@ def _register_api_tools(
     ) -> str:
         """List the signed-in user's own timesheets (actual worked time) in a range.
 
-        Defaults to the last 7 days through today, computed in UTC. Shows total hours
-        worked and flags any timesheet still in progress. Works at any Deputy access level.
+        Defaults to the last 7 days through today. Shows total hours worked (discarded and
+        leave entries are marked, not counted) and flags any timesheet still in progress.
+        Works at any Deputy access level.
 
         When NOT to use: for scheduled (not yet worked) time (use deputy_get_my_roster)
         — timesheets record actual attendance, not the plan.

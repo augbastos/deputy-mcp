@@ -162,3 +162,22 @@ async def test_get_my_roster_empty_window_is_graceful(ical_env: None) -> None:
     text = tool_text(result)
     assert not result.is_error
     assert "No shifts found" in text
+
+
+async def test_feed_with_a_timezone_shows_its_local_times(ical_env: None) -> None:
+    feed = SAMPLE_FEED.replace(
+        "DTSTART:20260722T090000Z", "DTSTART;TZID=Europe/Dublin:20260722T090000"
+    ).replace("DTEND:20260722T173000Z", "DTEND;TZID=Europe/Dublin:20260722T173000")
+    async with Client(create_server()) as client:
+        with respx.mock(assert_all_called=False) as router:
+            router.get(FAKE_CAL_URL).mock(return_value=httpx.Response(200, text=feed))
+            args = {"start_date": "2026-07-22", "end_date": "2026-07-24"}
+            text = tool_text(await client.call_tool("deputy_get_my_roster", args))
+    assert "2026-07-22 09:00 - 2026-07-22 17:30" in text
+    assert "UTC+01:00" in text
+    assert "2026-07-24 08:30 [UTC]" in text  # this event really is in UTC, and says so
+
+
+async def test_ical_mode_offers_no_prompt_that_needs_missing_tools(ical_env: None) -> None:
+    async with Client(create_server()) as client:
+        assert await client.list_prompts() == []

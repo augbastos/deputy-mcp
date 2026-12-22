@@ -217,7 +217,11 @@ async def test_set_unavailability(
     async with Client(server) as client:
         result = await client.call_tool(
             "deputy_set_unavailability",
-            {"start": "2026-07-20T09:00:00", "end": "2026-07-20T17:00:00", "reason": "Exam"},
+            {
+                "start": "2026-07-20T09:00:00+01:00",
+                "end": "2026-07-20T17:00:00+01:00",
+                "reason": "Exam",
+            },
         )
     text = tool_text(result)
     assert not result.is_error
@@ -302,6 +306,25 @@ async def test_permission_error_surfaces_as_text(
         result = await client.call_tool("deputy_clock_in", {"area_id": 11})
     text = tool_text(result)
     assert not result.is_error
-    assert "Deputy write did not complete" in text
+    assert "Deputy write was not confirmed" in text
     assert "403" in text
     assert "Traceback" not in text
+
+
+@pytest.mark.parametrize("field", ["start", "end"])
+async def test_set_unavailability_refuses_a_time_without_an_offset(
+    field: str,
+    writes_env: dict[str, str],
+    deputy_api: respx.MockRouter,
+    make_whoami: Any,
+    make_company: Any,
+    make_timesheet: Any,
+) -> None:
+    # Guessing UTC would block the wrong hours in Deputy without anyone noticing.
+    _wire(deputy_api, make_whoami, make_company, make_timesheet)
+    args = {"start": "2026-07-20T09:00:00+01:00", "end": "2026-07-20T17:00:00+01:00"}
+    args[field] = args[field].removesuffix("+01:00")
+    async with Client(create_server()) as client:
+        text = tool_text(await client.call_tool("deputy_set_unavailability", args))
+    assert field in text and "offset" in text and "+01:00" in text
+    assert not any(call.request.url.path.endswith("/unavail") for call in deputy_api.calls)

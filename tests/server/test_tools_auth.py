@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import time
 
+import httpx
 import pytest
+import respx
 from fastmcp import Client
 
 from deputy_mcp import oauth
@@ -73,3 +76,35 @@ async def test_login_tool_reports_failure_without_raising(
 
     assert text.startswith("Deputy sign-in did not complete: Timed out")
     assert resolve_token_store(_store_path(), "client-id").load() is None
+
+
+async def test_login_switches_the_running_server_to_the_new_account(
+    oauth_env: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("DEPUTY_ALLOW_WRITES", "true")
+    store = resolve_token_store(_store_path(), "client-id")
+    store.save(OAuthTokens("acc-alex", "ref-alex", time.time() + 3600, base_url=_ORIGIN))
+    people = {"Bearer acc-alex": (101, "Alex Rivera"), "Bearer acc-sam": (102, "Sam O'Brien")}
+
+    async def fake_flow(config: object, *, open_browser: bool = True) -> OAuthTokens:
+        return OAuthTokens("acc-sam", "ref-sam", time.time() + 3600, base_url=_ORIGIN)
+
+    def me(request: httpx.Request) -> httpx.Response:
+        employee_id, name = people[request.headers["Authorization"]]
+        return httpx.Response(200, json={"EmployeeId": employee_id, "Name": name})
+
+    monkeypatch.setattr(oauth, "run_login_flow", fake_flow)
+    with respx.mock(base_url=f"{_ORIGIN}/api/v1", assert_all_called=False) as router:
+        router.get("/me").mock(side_effect=me)
+        router.post("/resource/Company/QUERY").mock(return_value=httpx.Response(200, json=[]))
+        start = router.post("/supervise/timesheet/start").mock(
+            return_value=httpx.Response(200, json={"Id": 1, "IsInProgress": True})
+        )
+        async with Client(create_server()) as client:
+            await client.call_tool("deputy_clock_in", {"area_id": 11})
+            await client.call_tool("deputy_login", {})
+            who = tool_text(await client.call_tool("deputy_whoami", {}))
+            await client.call_tool("deputy_clock_in", {"area_id": 11})
+
+    assert "Sam O'Brien" in who
+    assert json.loads(start.calls.last.request.content)["intEmployeeId"] == 102

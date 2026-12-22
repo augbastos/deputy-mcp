@@ -451,3 +451,52 @@ async def test_bearer_header_is_sent(
         assert sent.headers["Authorization"] == f"Bearer {_TOKEN}"
     finally:
         await http.aclose()
+
+
+# -- a response that is not Deputy's answer is never read as "nothing there" ----
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        httpx.Response(302, headers={"Location": "https://once.deputy.com/login?t=SECRET"}),
+        httpx.Response(200, text="<html><body>Down for maintenance</body></html>"),
+    ],
+    ids=["redirect", "html-page"],
+)
+async def test_non_api_answer_is_an_error_not_an_empty_result(
+    response: httpx.Response, deputy_api: respx.MockRouter, make_config: ConfigFactory
+) -> None:
+    deputy_api.get("/my/roster").mock(return_value=response)
+    http = DeputyHTTP(make_config())
+    try:
+        with pytest.raises(DeputyAPIError) as excinfo:
+            await http.request("GET", "/my/roster")
+    finally:
+        await http.aclose()
+    assert "SECRET" not in str(excinfo.value)
+    assert excinfo.value.status_code == response.status_code
+
+
+@pytest.mark.parametrize(
+    "failure", [httpx.ReadTimeout("slow"), httpx.Response(504)], ids=["timeout", "504"]
+)
+async def test_failed_write_warns_it_may_have_applied_and_drops_cached_reads(
+    failure: Any, deputy_api: respx.MockRouter, make_config: ConfigFactory
+) -> None:
+    me = deputy_api.get("/me").mock(return_value=httpx.Response(200, json={"EmployeeId": 101}))
+    start = deputy_api.post("/supervise/timesheet/start")
+    if isinstance(failure, Exception):
+        start.mock(side_effect=failure)
+    else:
+        start.mock(return_value=failure)
+    http = DeputyHTTP(make_config(cache_ttl=30))
+    try:
+        await http.request("GET", "/me", cacheable=True)
+        with pytest.raises(DeputyAPIError, match="may still have been applied"):
+            await http.request("POST", "/supervise/timesheet/start", json_body={})
+        # The user is told to check before retrying, so that check must not be stale.
+        await http.request("GET", "/me", cacheable=True)
+    finally:
+        await http.aclose()
+    assert me.call_count == 2

@@ -144,7 +144,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for the full list of checks.
 
 The unified CI workflow reports `Safety` and `CI passed`, the required merge checks.
 It also runs lint, type checks, tests on Linux and Windows, builds, and security scans.
-The Security workflow repeats the scans weekly.
+The Security workflow repeats CodeQL and the secret scan weekly.
 
 ## Layout
 
@@ -163,9 +163,9 @@ notes are in the [changelog](CHANGELOG.md).
 
 ## Status
 
-The everyday read tools and OAuth sign-in were tested against a real Deputy install with
-an employee account. Manager tools, actions and the OAuth token refresh are covered by
-automated tests but not yet verified on a live install. Not affiliated with Deputy.
+As of 0.4.x, the read tools, OAuth sign-in, manager tools and actions had been run against
+a real Deputy install. The OAuth token refresh, and everything listed as unreleased in the
+[changelog](CHANGELOG.md), are covered by automated tests only. Not affiliated with Deputy.
 
 ## More
 

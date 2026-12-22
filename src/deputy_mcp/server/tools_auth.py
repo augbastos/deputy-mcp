@@ -3,8 +3,8 @@
 ``deputy-mcp login`` needs a terminal, which a Claude Desktop bundle user may never
 open. This tool runs the same loopback Authorization Code flow from the server: it
 opens the browser, waits for Deputy's callback, and stores the tokens where the CLI
-would. The client reads the token store on every request, so the next tool call is
-signed in without a restart.
+would. The running client switches to them at once, so the next tool call acts as the
+account that signed in, without a restart.
 
 It is registered only when OAuth client credentials are configured. The flow prints
 progress with ``print``; on stdio that would corrupt the protocol channel, so stdout
@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import contextlib
 import sys
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
@@ -26,12 +27,12 @@ from deputy_mcp.token_store import resolve_token_store
 if TYPE_CHECKING:
     from fastmcp import FastMCP
 
-    from deputy_mcp.config import DeputyConfig
+    from deputy_mcp.client import DeputyClient
 
 __all__ = ["register"]
 
 
-def register(mcp: FastMCP[Any], config: DeputyConfig) -> None:
+def register(mcp: FastMCP[Any], get_client: Callable[[], DeputyClient]) -> None:
     """Register ``deputy_login`` onto ``mcp``."""
     from mcp.types import ToolAnnotations
 
@@ -55,16 +56,18 @@ def register(mcp: FastMCP[Any], config: DeputyConfig) -> None:
 
         Returns a short confirmation with the token expiry, or why sign-in failed.
         """
+        client = get_client()
+        config = client.config
         try:
             with contextlib.redirect_stdout(sys.stderr):
                 tokens = await oauth.run_login_flow(config, open_browser=True)
-            store = resolve_token_store(config.token_store_path, config.oauth_client_id)
-            store.save(tokens)
+            await client.sign_in(tokens)
         except DeputyError as exc:
             lines = [f"Deputy sign-in did not complete: {exc.message}"]
             if exc.hint:
                 lines.append(f"Hint: {exc.hint}")
             return redact("\n".join(lines))
+        store = resolve_token_store(config.token_store_path, config.oauth_client_id)
         expires = datetime.fromtimestamp(tokens.expires_at, tz=UTC)
         return (
             f"Signed in to Deputy ({tokens.base_url}). Token stored in {store.location}; "

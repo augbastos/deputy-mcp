@@ -5,8 +5,8 @@ lives in :mod:`deputy_mcp.client.reads`; the two are composed in
 :mod:`deputy_mcp.client`). Every method here is opt-in: it first checks
 ``config.allow_writes`` and raises :class:`DeputyWritesDisabledError` when writes are
 disabled, so a misconfigured deployment can never mutate a live install by accident.
-After any successful write the shared read cache is invalidated (Deputy is real-time;
-a stale roster/timesheet would mislead the next read).
+The transport drops its read cache after every write, successful or not (Deputy is
+real-time; a stale roster/timesheet would mislead the next read).
 
 Permission reality: these are ``/supervise`` manager
 endpoints plus generic Resource writes. The token inherits the permissions of the
@@ -28,7 +28,11 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, TypeVar
 
-from deputy_mcp.client.errors import DeputyError, DeputyWritesDisabledError
+from deputy_mcp.client.errors import (
+    DeputyError,
+    DeputyPermissionError,
+    DeputyWritesDisabledError,
+)
 from deputy_mcp.client.models import DeputyModel, Roster, Timesheet, Unavailability
 from deputy_mcp.client.reads import in_progress_timesheet_id
 
@@ -54,11 +58,11 @@ class WritesMixin:
     composed :class:`~deputy_mcp.client.DeputyClient`:
 
     * ``_http`` -- the :class:`~deputy_mcp.client.http.DeputyHTTP` transport (also the
-      source of ``config`` and the cache ``invalidate`` hook).
+      source of ``config``).
     * ``own_employee_id()`` -- async accessor returning the authenticated user's
-      ``Employee.Id`` (the client caches it after the first ``whoami``).
-    * ``get_operational_units()`` -- the read mixin's area lookup, used only to
-      auto-resolve a sole clock-in area.
+      ``Employee.Id``.
+    * ``every_operational_unit()`` -- the read mixin's install-wide area lookup, used
+      only to auto-resolve a sole clock-in area.
 
     Those members are declared below under ``TYPE_CHECKING`` so static analysis sees
     them without this file importing the composition layer at runtime.
@@ -69,7 +73,7 @@ class WritesMixin:
 
         async def own_employee_id(self) -> int: ...
 
-        async def get_operational_units(self) -> list[OperationalUnit]: ...
+        async def every_operational_unit(self) -> list[OperationalUnit]: ...
 
         async def whoami(self) -> WhoAmI: ...
 
@@ -151,7 +155,6 @@ class WritesMixin:
         if roster.OperationalUnit is not None:
             body["intOpunitId"] = roster.OperationalUnit
         await self._http.request("POST", "/supervise/roster", json_body=body)
-        self._http.invalidate()
 
     async def set_unavailability(
         self,
@@ -186,6 +189,7 @@ class WritesMixin:
             DeputyPermissionError: HTTP 403 -- the user may not set this unavailability.
         """
         self._require_writes()
+        start, end = _aware(start), _aware(end)
         if end <= start:
             raise DeputyError(
                 "Unavailability end must be after start.",
@@ -203,7 +207,6 @@ class WritesMixin:
         if repeat:
             body["recurrence"] = _parse_recurrence(repeat)
         data = await self._http.request("POST", "/supervise/unavail", json_body=body)
-        self._http.invalidate()
         return _as_model(data, Unavailability)
 
     async def clock_in(
@@ -244,7 +247,6 @@ class WritesMixin:
         if roster_id is not None:
             body["intRosterId"] = roster_id
         data = await self._http.request("POST", "/supervise/timesheet/start", json_body=body)
-        self._http.invalidate()
         return _as_model(data, Timesheet)
 
     async def clock_out(
@@ -286,7 +288,6 @@ class WritesMixin:
                 )
             body["intMealbreakMinute"] = mealbreak_minutes
         data = await self._http.request("POST", "/supervise/timesheet/end", json_body=body)
-        self._http.invalidate()
         return _as_model(data, Timesheet)
 
     # -- internal helpers ---------------------------------------------------
@@ -301,10 +302,15 @@ class WritesMixin:
 
         Auto-resolution is intentionally conservative: it succeeds only when exactly
         one candidate area exists, otherwise it raises so the caller picks explicitly.
+        A user who may not list the install's areas always has to pick: the areas of
+        their own upcoming shifts do not prove there is no other.
         """
         if opunit_id is not None:
             return opunit_id
-        units = await self.get_operational_units()
+        try:
+            units = await self.every_operational_unit()
+        except DeputyPermissionError:
+            units = []
         candidates = [
             unit.Id
             for unit in units
@@ -313,15 +319,14 @@ class WritesMixin:
         if len(candidates) == 1:
             return candidates[0]
         raise DeputyError(
-            "Could not determine which area to clock in to "
-            f"({len(candidates)} rosterable areas found).",
+            "Could not determine which area to clock in to.",
             hint="Pass an explicit area id (opunit_id); list areas with get_operational_units().",
         )
 
     async def _get_roster(self, roster_id: int) -> Roster:
-        """Read a single roster by id (``GET /resource/Roster/{id}``)."""
-        data = await self._http.request("GET", f"/resource/Roster/{roster_id}", cacheable=True)
-        return _as_model(data, Roster)
+        """Read a single roster by id, never from the cache: a claim decides on it."""
+        data = await self._http.request("GET", f"/resource/Roster/{roster_id}")
+        return Roster.from_api(data)
 
     async def _find_in_progress_timesheet(self) -> int:
         """Find the current user's single open (in-progress) timesheet id via ``/me``.
@@ -332,8 +337,10 @@ class WritesMixin:
         denied") for a non-admin employee, so clock-out was broken for its primary
         audience. ``/me`` exposes exactly the caller's single in-progress timesheet, so the
         old "more than one open" ambiguity cannot arise here. Raises when the caller is
-        not clocked in.
+        not clocked in. The cache is dropped first, since they may have clocked in or out
+        on another device moments ago.
         """
+        self._http.invalidate()
         timesheet_id = in_progress_timesheet_id(await self.whoami())
         if timesheet_id is None:
             raise DeputyError(
@@ -348,25 +355,25 @@ def _as_model(data: Any, model_cls: type[_ModelT]) -> _ModelT:
 
     Deputy write endpoints return the affected record as a JSON object; a few wrap it
     in a single-element list. Anything else (empty/None/non-dict) is surfaced as a
-    clear error rather than silently producing an empty model.
+    clear error rather than silently producing an empty model. So is a record that cannot
+    be read; either way Deputy has already accepted the write, and the error says so.
     """
     record = data[0] if isinstance(data, list) and data else data
-    if not isinstance(record, dict):
+    try:
+        return model_cls.from_api(record)
+    except DeputyError as exc:
         raise DeputyError(
-            f"Deputy returned an unexpected response for {model_cls.__name__}.",
-            hint="The write may still have applied; re-read to confirm.",
-        )
-    return model_cls.model_validate(record)
+            exc.message, hint="The write may still have applied; re-read to confirm."
+        ) from exc
+
+
+def _aware(moment: datetime) -> datetime:
+    """Read a naive datetime as UTC, so the result never depends on the host's timezone."""
+    return moment.replace(tzinfo=UTC) if moment.tzinfo is None else moment
 
 
 def _to_unix_str(moment: datetime) -> str:
-    """Convert a datetime to Unix seconds as a string (Deputy's documented form).
-
-    A naive datetime (no tzinfo) is treated as UTC so the result is deterministic and
-    independent of the host clock's timezone.
-    """
-    if moment.tzinfo is None:
-        moment = moment.replace(tzinfo=UTC)
+    """Convert an aware datetime to Unix seconds as a string (Deputy's documented form)."""
     return str(int(moment.timestamp()))
 
 

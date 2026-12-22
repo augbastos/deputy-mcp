@@ -26,8 +26,9 @@ flowchart LR
   MCP dependency and backs the CLI as well.
 - `server/` adapts it to MCP with FastMCP 4: argument validation, tool descriptions a
   model can choose between, markdown or JSON output, and the confirmation gate.
-- One renderer (`render.py`) serves both surfaces. The server shows times in the
-  install's timezone; the CLI shows UTC, because it skips the extra company lookup.
+- One renderer (`render.py`) serves both surfaces. Times use the local offset each Deputy
+  record carries; one without it is shown in the install's timezone if the server can read
+  that, otherwise in UTC, and labelled either way.
 
 ## Engineering decisions
 
@@ -94,7 +95,8 @@ and exercise the open-shift confirmation on both.
 ## Tools
 
 Every tool takes `response_format`: `"markdown"` (default) or `"json"`. Dates are
-ISO `YYYY-MM-DD`; times are shown in the install's timezone (UTC in iCal mode).
+ISO `YYYY-MM-DD`; times are the workplace's local time as each record states it. In iCal
+mode they are local when the event names its timezone, otherwise UTC.
 
 ### Read tools — always registered
 
@@ -119,7 +121,7 @@ In iCal mode only the four tools marked *iCal* are registered.
 | Tool | Arguments | Behaviour |
 |---|---|---|
 | `deputy_claim_open_shift` | `shift_id` | Asks the user to confirm, then assigns the open shift to them |
-| `deputy_set_unavailability` | `start`, `end`, `reason`, `repeat` (RRULE) | Records a one-off or recurring block |
+| `deputy_set_unavailability` | `start`, `end`, `reason`, `repeat` (RRULE) | Records a one-off or recurring block; both times need a UTC offset |
 | `deputy_clock_in` | `area_id` | Starts a timesheet now |
 | `deputy_clock_out` | `mealbreak_minutes` | Ends your running timesheet |
 
@@ -130,7 +132,8 @@ Write tools are annotated `readOnlyHint=false`, `destructiveHint=false`,
 
 - `deputy://my/roster/this-week` and `deputy://my/roster/next-week` — your roster as
   markdown.
-- `summarize_my_week` and `coverage_check` — prompt templates that chain the tools.
+- `summarize_my_week` and `coverage_check` — prompt templates that chain the tools (not
+  in iCal mode, which lacks the tools they call).
 
 ## Configuration
 
@@ -266,11 +269,11 @@ SHAs and the base image current.
 
 The self-service read paths (`/me`, `/my/roster`, `/my/timesheets`, `/my/colleague`),
 OAuth login and the employee-level permission degradation were validated in July 2026
-against a real Deputy install using an employee account. Manager-only reads
-have only been observed returning their permission error at that level, and the write
-tools have not been exercised against a live install. The OAuth refresh endpoint was
-corrected in 0.2.0 to follow Deputy's documentation and has not yet been re-validated
-live. Changes are listed in [CHANGELOG.md](../CHANGELOG.md); planned work is in
+against a real Deputy install using an employee account. The manager-only reads and the
+write tools were exercised against a live install in October 2026, which produced the
+fixes in 0.4.0. The OAuth refresh endpoint was corrected in 0.2.0 to follow Deputy's
+documentation and has not yet been re-validated live, and neither have the changes listed
+as unreleased in the changelog. Changes are listed in [CHANGELOG.md](../CHANGELOG.md); planned work is in
 [ROADMAP.md](../ROADMAP.md).
 
 Deputy MCP is an independent open-source project and is not affiliated with Deputy.

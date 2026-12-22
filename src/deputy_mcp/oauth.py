@@ -26,11 +26,12 @@ from __future__ import annotations
 import asyncio
 import hmac
 import secrets
+import sys
 import threading
 import time
 import webbrowser
 from dataclasses import dataclass, field
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import TYPE_CHECKING, Any, NoReturn, cast
 from urllib.parse import parse_qs, urlencode, urlparse
 
@@ -289,7 +290,7 @@ async def run_login_flow(config: DeputyConfig, *, open_browser: bool = True) -> 
     validates ``state`` (constant-time), exchanges the code and returns the tokens.
     Never prints a secret — only progress; the caller surfaces base_url/expiry.
 
-    When ``open_browser`` is ``False`` the browser is not launched; the authorize URL
+    When ``open_browser`` is ``False``, or no browser could be opened, the authorize URL
     is printed (flushed) and written to ``authorize_url.txt`` in ``~/.deputy-mcp`` (or
     beside an explicit file token store),
     so the sign-in can be completed manually or in a remote/headless setup.
@@ -330,8 +331,7 @@ async def run_login_flow(config: DeputyConfig, *, open_browser: bool = True) -> 
     thread.start()
     try:
         authorize_url = build_authorize_url(client_id, redirect_uri, state)
-        if open_browser:
-            webbrowser.open(authorize_url)
+        if open_browser and webbrowser.open(authorize_url):
             print("Opening your browser to authorize Deputy MCP. Waiting for sign-in...")
         else:
             store_dir = (
@@ -387,8 +387,15 @@ class _CallbackResult:
         self.event.set()
 
 
-class _CallbackServer(HTTPServer):
-    """Loopback server carrying the expected state and the result sink."""
+class _CallbackServer(ThreadingHTTPServer):
+    """Loopback server carrying the expected state and the result sink.
+
+    Threaded because browsers open spare connections that never send a request: with one
+    thread, such a connection would block both the real callback and the shutdown.
+    """
+
+    #: On Windows, address reuse lets a second process bind a port already in use.
+    allow_reuse_address = sys.platform != "win32"
 
     expected_state: str
     result: _CallbackResult

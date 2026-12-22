@@ -79,6 +79,10 @@ PUBLIC_EMPLOYEE_FIELDS: tuple[str, ...] = (
     "Role",
 )
 
+#: Deputy's per-record metadata: the area's name, plus profiles (with signed photo links)
+#: of the employee and of whoever created the record.
+_METADATA = "_DPMetaData"
+
 #: Company/location keys that may carry an IANA timezone name (probed in order).
 _TZ_KEYS = ("Timezone", "TimeZone", "Time_zone", "TimezoneName", "TimeZoneName")
 
@@ -193,24 +197,23 @@ def _jsonable(value: Any) -> Any:
     """Recursively convert pydantic models/containers to JSON-safe values.
 
     Employee data is projected, not dumped: an ``Employee`` record, and the employee
-    joined onto a roster or timesheet, keep only :data:`PUBLIC_EMPLOYEE_FIELDS`. Deputy's
+    joined onto any other record, keep only :data:`PUBLIC_EMPLOYEE_FIELDS`, and the
+    profiles Deputy attaches as :data:`_METADATA` are dropped at every depth. Deputy's
     employee payloads also carry a date of birth, contact links and whatever undocumented
     fields an install adds, none of which a tool answer needs.
     """
     if isinstance(value, Employee):
         return public_employee(value.model_dump(mode="json"))
-    if isinstance(value, (Roster, Timesheet)):
-        dumped = value.model_dump(mode="json")
-        joined = dumped.get(EMPLOYEE_JOIN)
-        if isinstance(joined, Mapping):
-            dumped[EMPLOYEE_JOIN] = public_employee(joined)
-        elif isinstance(joined, list):
-            dumped[EMPLOYEE_JOIN] = [public_employee(j) for j in joined if isinstance(j, Mapping)]
-        return dumped
     if isinstance(value, BaseModel):
-        return value.model_dump(mode="json")
+        value = value.model_dump(mode="json")
     if isinstance(value, Mapping):
-        return {key: _jsonable(item) for key, item in value.items()}
+        cleaned = {key: _jsonable(item) for key, item in value.items() if key != _METADATA}
+        joined = cleaned.get(EMPLOYEE_JOIN)
+        if isinstance(joined, Mapping):
+            cleaned[EMPLOYEE_JOIN] = public_employee(joined)
+        elif isinstance(joined, list):
+            cleaned[EMPLOYEE_JOIN] = [public_employee(j) for j in joined if isinstance(j, Mapping)]
+        return cleaned
     if isinstance(value, (list, tuple)):
         return [_jsonable(item) for item in value]
     return value
@@ -251,7 +254,7 @@ def _joined_employee(obj: Roster | Timesheet) -> Employee | None:
     if isinstance(raw, list):
         raw = raw[0] if raw else None
     if isinstance(raw, dict):
-        return Employee.model_validate(raw)
+        return Employee.from_api(raw)
     return None
 
 
@@ -281,7 +284,8 @@ def _area_label(obj: Roster | Timesheet, areas: Mapping[int, str] | None) -> str
     """Resolve a shift/timesheet's area name from the best source available.
 
     Prefers the id -> name map (populated only when the admin ``OperationalUnit`` list is
-    reachable), then the area embedded on the record itself as ``OperationalUnitObject``.
+    reachable), then the area embedded on the record itself as ``OperationalUnitObject``
+    or in Deputy's :data:`_METADATA`.
     Both ``/api/v1/my/roster`` and the iCal feed carry that embedded object, so a plain
     employee (who cannot list areas) and an iCal-mode caller both see the real area name
     rather than a bare id — and the output is identical whichever source the roster came
@@ -290,9 +294,13 @@ def _area_label(obj: Roster | Timesheet, areas: Mapping[int, str] | None) -> str
     opunit_id = obj.OperationalUnit
     if opunit_id is not None and areas and opunit_id in areas:
         return areas[opunit_id]
-    embedded = (obj.model_extra or {}).get("OperationalUnitObject")
-    if isinstance(embedded, dict):
-        name = embedded.get("OperationalUnitName")
+    extra = obj.model_extra or {}
+    metadata = extra.get(_METADATA)
+    for embedded in (
+        extra.get("OperationalUnitObject"),
+        metadata.get("OperationalUnitInfo") if isinstance(metadata, dict) else None,
+    ):
+        name = embedded.get("OperationalUnitName") if isinstance(embedded, dict) else None
         if isinstance(name, str) and name.strip():
             return name.strip()
     return _area(opunit_id, areas)
@@ -310,7 +318,7 @@ def _roster_line(
     r: Roster, tz: tzinfo, areas: Mapping[int, str] | None, fallback: str | None = None
 ) -> str:
     who = "Open shift" if r.Open else _person(r)
-    flag = " **[OPEN]**" if r.Open else ""
+    flag = f" **[OPEN]** (shift id {r.Id})" if r.Open else ""
     start = fmt_record_time(r.StartTime, r.StartTimeLocalized, tz, fallback_label=fallback)
     end = fmt_record_time(r.EndTime, r.EndTimeLocalized, tz, fallback_label=fallback)
     times = f"{start} - {end}"
@@ -324,14 +332,19 @@ def render_roster_list(
     *,
     title: str = "Roster",
     areas: Mapping[int, str] | None = None,
+    note: str | None = None,
 ) -> str:
-    """Render a list of shifts as a markdown section (times in ``tz_label``)."""
+    """Render a list of shifts as a markdown section (times in ``tz_label``).
+
+    ``note`` is a closing remark about what the list leaves out.
+    """
+    tail = f"\n\n_{note}_" if note else ""
     if not rosters:
-        return f"### {title}\n\n_No shifts found._"
+        return f"### {title}\n\n_No shifts found._{tail}"
     label = record_time_label(rosters, tz_label)
     lines = [f"### {title}", "", f"_Times shown in {label}._", ""]
     lines += [_roster_line(r, tz, areas, tz_label if label != tz_label else None) for r in rosters]
-    return "\n".join(lines)
+    return "\n".join(lines) + tail
 
 
 def _timesheet_line(
@@ -342,11 +355,15 @@ def _timesheet_line(
         if t.EndTime is None
         else fmt_record_time(t.EndTime, t.EndTimeLocalized, tz, fallback_label=fallback)
     )
-    live = " **[on the clock]**" if t.IsInProgress else ""
+    flag = " **[on the clock]**" if t.IsInProgress else ""
+    if t.Discarded:
+        flag += " **[discarded]**"
+    if t.LeaveId:
+        flag += " **[leave]**"
     start = fmt_record_time(t.StartTime, t.StartTimeLocalized, tz, fallback_label=fallback)
     times = f"{start} - {end}"
     area = _area_label(t, areas)
-    return f"- {times} | {_person(t)} | {area} | {_hours(t.TotalTime)}{live}"
+    return f"- {times} | {_person(t)} | {area} | {_hours(t.TotalTime)}{flag}"
 
 
 def render_timesheet_list(
@@ -357,10 +374,13 @@ def render_timesheet_list(
     title: str = "Timesheets",
     areas: Mapping[int, str] | None = None,
 ) -> str:
-    """Render worked-time records as a markdown section."""
+    """Render worked-time records as a markdown section.
+
+    Discarded and leave records are listed but are not worked time.
+    """
     if not timesheets:
         return f"### {title}\n\n_No timesheets found._"
-    worked = sum(t.TotalTime for t in timesheets if t.TotalTime is not None)
+    worked = sum(t.TotalTime or 0 for t in timesheets if not t.Discarded and not t.LeaveId)
     label = record_time_label(timesheets, tz_label)
     lines = [f"### {title}", "", f"_Times shown in {label}. Total worked: {worked:.2f}h._", ""]
     lines += [
@@ -404,15 +424,15 @@ def render_employee_list(
     employees: list[Employee],
     *,
     title: str = "Employees",
-    areas: Mapping[int, str] | None = None,
 ) -> str:
     """Render employee records with their documented fields."""
     if not employees:
         return f"### {title}\n\n_No matching employees._"
     lines = [f"### {title}", ""]
     for emp in employees:
-        status = "active" if emp.Active else "archived"
-        location = _area(emp.Company, areas) if emp.Company is not None else "no location"
+        status = "archived" if emp.Active is False else "active"
+        # A location id is a Company id, not an area id, so the area names do not apply.
+        location = f"location #{emp.Company}" if emp.Company is not None else "no location"
         role = f", role #{emp.Role}" if emp.Role is not None else ""
         lines.append(f"- **{employee_display(emp)}** (id {emp.Id}) — {status}, {location}{role}")
     return "\n".join(lines)
@@ -480,7 +500,7 @@ def render_areas(units: list[OperationalUnit]) -> str:
         return "### Areas\n\n_No areas found._"
     lines = ["### Areas", ""]
     for unit in units:
-        state = "active" if unit.Active else "inactive"
+        state = "inactive" if unit.Active is False else "active"
         lines.append(f"- **{unit.OperationalUnitName or 'Unnamed'}** (id {unit.Id}) — {state}")
     return "\n".join(lines)
 

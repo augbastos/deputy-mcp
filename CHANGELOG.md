@@ -4,6 +4,69 @@ All notable changes to Deputy MCP. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [semantic versioning](https://semver.org/) (pre-1.0: a minor version may break).
 
+## [Unreleased]
+
+Found by an audit of the whole project. Covered by automated tests; not yet run against a
+live install.
+
+### Changed
+
+- `deputy_set_unavailability` needs a UTC offset on both times
+  (`2026-07-20T09:00:00+01:00`). A time without one was stored as UTC, so the wrong hours
+  were blocked anywhere outside UTC, and mixing the two forms failed without a reason.
+- `deputy_clock_in` no longer picks an area for an employee from their upcoming shifts; it
+  asks for one unless the install's area list shows there is only one.
+- "Today" and "this week" follow the date of the machine running the server, not UTC. In
+  Sydney on a Monday morning, "this week" was last week.
+- JSON answers no longer include `_DPMetaData`, where Deputy attaches the profile and photo
+  link of the employee and of whoever created the record.
+- A team roster of 2000 shifts or more is refused with advice to narrow it. It was cut at
+  2000 without saying so.
+- A `.env` picked up from the working directory can no longer expand `${OTHER_VARIABLE}`.
+
+### Fixed
+
+Actions:
+
+- Claiming an open shift could overwrite a colleague: the check after your confirmation
+  used a copy up to 30 seconds old. It now asks Deputy again, and so does clock-out.
+- A clock-in or other action that times out now says it may still have been applied, and
+  the next read is fresh, so checking before a retry shows the truth.
+- An action Deputy accepted with an answer that cannot be read says it may have applied.
+- `deputy_login` as another account now takes effect at once. The server kept answering as
+  the previous person, and could clock that person in.
+
+Answers that were wrong or incomplete:
+
+- A redirect, a maintenance page or a page that is not a calendar is reported as an error,
+  not as "no shifts".
+- The last day of a range was dropped when Deputy sends dates in its documented long form.
+- An employee asking for past shifts is told Deputy only returns upcoming ones, in the
+  markdown answers and on the command line.
+- `deputy_who_is_working` finds people who have since clocked out when asked about the
+  past, and lists only the schedule for the future.
+- "Total worked" leaves out discarded timesheets and leave, which are now marked.
+- Employee lookup named an unrelated area as the person's location when the ids matched.
+- Areas and employees whose record has no active flag were shown as inactive.
+- One unreadable record is reported by field name, without the values it holds.
+- iCal mode: cancelled shifts are skipped, a feed that names its timezone shows local
+  times, `webcal://` links work, and the prompts that need other tools are gone.
+
+Setup and command line:
+
+- Browser sign-in could hang when the browser opened a spare connection. The link is
+  printed when no browser opens, and a second sign-in on a busy port is refused on Windows.
+- `DEPUTY_BASE_URL` can be pasted from the browser, page path included.
+- A `DEPUTY_ENV_FILE` that is not UTF-8 is a clear error.
+- Redirected output on Windows no longer crashes on names its code page lacks.
+- `roster --area` without `--team` is refused; the filter was ignored.
+- `--team`, `who` and `next --employee` show area names when Deputy sends them.
+
+### Added
+
+- Open shifts show their shift id, which `deputy_claim_open_shift` needs, and
+  `deputy_search_shifts` with `open_only` starts today unless you give a date.
+
 ## [0.4.2] — 2026-10-21
 
 ### Fixed

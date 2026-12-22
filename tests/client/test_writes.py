@@ -12,6 +12,7 @@ whoami-derived cache on :class:`DeputyClient`).
 
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 from collections.abc import AsyncIterator, Callable
@@ -406,3 +407,111 @@ async def test_clock_out_no_in_progress_timesheet_errors(
     with pytest.raises(DeputyError) as exc:
         await write_client.clock_out()
     assert "in-progress" in str(exc.value).lower()
+
+
+async def test_claim_rechecks_the_shift_instead_of_trusting_the_cache(
+    write_client: DeputyClient,
+    deputy_api: respx.MockRouter,
+    make_whoami: PayloadFactory,
+    make_roster: PayloadFactory,
+) -> None:
+    # The preview reads the shift while it is open; a colleague takes it before the claim.
+    _mock_whoami(deputy_api, make_whoami)
+    deputy_api.get("/resource/Roster/9001").mock(
+        side_effect=[
+            httpx.Response(200, json=make_roster(Id=9001, Open=True, Employee=0)),
+            httpx.Response(200, json=make_roster(Id=9001, Open=False, Employee=102)),
+        ]
+    )
+    claim = deputy_api.post("/supervise/roster").mock(return_value=httpx.Response(200))
+    await write_client.get_open_shift(9001)
+    with pytest.raises(DeputyError, match="not an open shift"):
+        await write_client.claim_open_shift(9001)
+    assert claim.call_count == 0
+
+
+async def test_clock_out_sees_a_clock_in_made_elsewhere_moments_ago(
+    write_client: DeputyClient,
+    deputy_api: respx.MockRouter,
+    make_whoami: PayloadFactory,
+    make_timesheet: PayloadFactory,
+) -> None:
+    deputy_api.get("/me").mock(
+        side_effect=[
+            httpx.Response(200, json=make_whoami(InProgressTS=None)),
+            httpx.Response(200, json=make_whoami(InProgressTS=8001)),
+        ]
+    )
+    end = deputy_api.post("/supervise/timesheet/end").mock(
+        return_value=httpx.Response(200, json=make_timesheet(Id=8001))
+    )
+    await write_client.whoami()  # cached: not clocked in
+    await write_client.clock_out()
+    assert _posted_body(end) == {"intTimesheetId": 8001}
+
+
+async def test_set_unavailability_compares_mixed_naive_and_aware_times(
+    write_client: DeputyClient, deputy_api: respx.MockRouter
+) -> None:
+    aware = datetime(2026, 7, 20, 9, 0, tzinfo=UTC)
+    with pytest.raises(DeputyError, match="after start"):
+        await write_client.set_unavailability(aware, datetime(2026, 7, 20, 8, 0))
+
+
+async def test_clock_in_never_guesses_the_area_from_an_employees_own_shifts(
+    write_client: DeputyClient,
+    deputy_api: respx.MockRouter,
+    make_whoami: PayloadFactory,
+    make_roster: PayloadFactory,
+) -> None:
+    # An employee cannot list the install's areas; one upcoming shift is not proof that
+    # its area is the only one, so the caller has to name it.
+    _mock_whoami(deputy_api, make_whoami)
+    deputy_api.post("/resource/OperationalUnit/QUERY").mock(return_value=httpx.Response(403))
+    deputy_api.get("/my/roster").mock(return_value=httpx.Response(200, json=[make_roster()]))
+    start = deputy_api.post("/supervise/timesheet/start")
+    with pytest.raises(DeputyError, match="which area"):
+        await write_client.clock_in()
+    assert start.call_count == 0
+
+
+@pytest.mark.parametrize("record", [{"Id": {"x": 1}}, None, []])
+async def test_accepted_write_with_an_unreadable_answer_says_it_may_have_applied(
+    write_client: DeputyClient,
+    deputy_api: respx.MockRouter,
+    make_whoami: PayloadFactory,
+    record: Any,
+) -> None:
+    _mock_whoami(deputy_api, make_whoami)
+    deputy_api.post("/supervise/timesheet/start").mock(
+        return_value=httpx.Response(200, json=record)
+    )
+    with pytest.raises(DeputyError) as exc:
+        await write_client.clock_in(opunit_id=11)
+    assert "may still have applied" in (exc.value.hint or "")
+
+
+async def test_a_read_in_flight_during_a_write_is_not_cached(
+    write_client: DeputyClient,
+    deputy_api: respx.MockRouter,
+    make_whoami: PayloadFactory,
+    make_timesheet: PayloadFactory,
+) -> None:
+    release = asyncio.Event()
+
+    async def slow_then_fresh(_request: httpx.Request) -> httpx.Response:
+        if not release.is_set():
+            await release.wait()
+            return httpx.Response(200, json=make_whoami(InProgressTS=7001))
+        return httpx.Response(200, json=make_whoami(InProgressTS=None))
+
+    deputy_api.get("/me").mock(side_effect=slow_then_fresh)
+    deputy_api.post("/supervise/timesheet/end").mock(
+        return_value=httpx.Response(200, json=make_timesheet(Id=7001))
+    )
+    stale = asyncio.create_task(write_client.whoami())
+    await asyncio.sleep(0)
+    await write_client.clock_out(timesheet_id=7001)
+    release.set()
+    await stale
+    assert (await write_client.whoami()).model_extra["InProgressTS"] is None

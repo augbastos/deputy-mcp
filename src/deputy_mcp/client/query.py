@@ -28,7 +28,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Protocol
 
-__all__ = ["VALID_OPS", "QueryBuilder", "query_all"]
+__all__ = ["HARD_LIMIT", "VALID_OPS", "QueryBuilder", "query_all"]
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +46,9 @@ _LIST_OPS: frozenset[str] = frozenset({"in", "nn"})
 
 #: Deputy's hard per-response record cap.
 MAX_PAGE: int = 500
+
+#: Most records one read collects across pages.
+HARD_LIMIT: int = 2000
 
 _UNSET: Any = object()
 
@@ -179,7 +182,7 @@ async def query_all(
     http: _HTTPRequester,
     object_name: str,
     builder: QueryBuilder,
-    hard_limit: int = 2000,
+    hard_limit: int = HARD_LIMIT,
     warn_on_truncate: bool = True,
 ) -> list[dict[str, Any]]:
     """Run a QUERY and auto-paginate past the 500-record cap.
