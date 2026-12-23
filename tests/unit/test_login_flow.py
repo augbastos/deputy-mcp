@@ -54,12 +54,15 @@ def _oauth_config(port: int, store_path: Path) -> DeputyConfig:
     )
 
 
-def _callback_firer(state_override: str | None = None) -> Callable[[str], bool]:
+def _callback_firer(
+    state_override: str | None = None, host: str = "127.0.0.1"
+) -> Callable[[str], bool]:
     """Build a fake ``webbrowser.open`` that drives the loopback callback.
 
     Parses the ``redirect_uri`` + ``state`` from the authorize URL and issues the
     ``GET /callback?code=..&state=..`` a browser would. ``state_override`` forces a
-    wrong state for the CSRF-rejection test.
+    wrong state for the CSRF-rejection test. The default ``host`` skips the two seconds
+    Windows spends trying IPv6 first for ``localhost``.
     """
 
     def _open(authorize_url: str) -> bool:
@@ -67,7 +70,10 @@ def _callback_firer(state_override: str | None = None) -> Callable[[str], bool]:
         redirect_uri = query["redirect_uri"][0]
         state = state_override if state_override is not None else query["state"][0]
         callback = f"{redirect_uri}?{urlencode({'code': 'fake-auth-code', 'state': state})}"
-        with urllib.request.urlopen(callback, timeout=5) as response:  # localhost callback
+        callback = callback.replace("localhost", host, 1)
+        # A proxy exception for "localhost" does not cover 127.0.0.1, so use no proxy.
+        direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with direct.open(callback, timeout=5) as response:  # loopback callback
             response.read()
         return True
 
@@ -79,7 +85,8 @@ async def test_run_login_flow_success_returns_exchanged_tokens(
 ) -> None:
     store_path = tmp_path / "token.json"
     config = _oauth_config(_free_port(), store_path)
-    monkeypatch.setattr("webbrowser.open", _callback_firer())
+    # The one test that calls the redirect URI exactly as registered.
+    monkeypatch.setattr("webbrowser.open", _callback_firer(host="localhost"))
 
     token_body = {
         "access_token": "flow-access",
@@ -154,7 +161,7 @@ async def test_run_login_flow_survives_an_idle_browser_connection(
     idle: list[socket.socket] = []
 
     def _open(authorize_url: str) -> bool:
-        idle.append(socket.create_connection(("localhost", port), timeout=5))
+        idle.append(socket.create_connection(("127.0.0.1", port), timeout=5))
         return fire(authorize_url)
 
     monkeypatch.setattr("webbrowser.open", _open)
