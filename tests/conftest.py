@@ -19,7 +19,9 @@ Fixtures provided for the whole suite:
 
 from __future__ import annotations
 
+import functools
 import json
+import ssl
 from collections.abc import Callable, Iterator
 from datetime import datetime
 from pathlib import Path
@@ -87,6 +89,18 @@ class MemoryKeyring(KeyringBackend):
     def delete_password(self, service: str, username: str) -> None:
         if self.entries.pop((service, username), None) is None:
             raise PasswordDeleteError("not found")
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _load_the_ca_bundle_once() -> Iterator[None]:
+    """Reuse the TLS context every ``httpx`` client asks for.
+
+    Python 3.11 on Windows takes about 0.15 s to load the CA bundle, once per client:
+    most of the suite's time there.
+    """
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(ssl, "create_default_context", functools.cache(ssl.create_default_context))
+        yield
 
 
 @pytest.fixture(autouse=True)
