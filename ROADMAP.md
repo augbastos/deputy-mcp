@@ -8,10 +8,10 @@ What Deputy MCP may do next. Nothing here ships today; for current behaviour see
 
 The self-service reads, OAuth login, employee-level permission handling, manager reads
 and write tools had been exercised against a live Deputy install as of 0.4.x, and most of
-the unreleased changes in December 2026 with a manager's API token. These have not:
+the 0.5.0 changes in December 2026 with a manager's API token. These have not:
 
-- **The unreleased changes to claiming a shift, browser sign-in and calendar feeds.**
-- **The unreleased changes with a plain employee's access,** and a clock-out long enough for
+- **The 0.5.0 changes to claiming a shift, browser sign-in and calendar feeds.**
+- **The 0.5.0 changes with a plain employee's access,** and a clock-out long enough for
   Deputy to keep the timesheet.
 - **Removing a repeating unavailability block that has past dates.** Deputy removes every
   coming date together; what it does to the past ones was not seen.

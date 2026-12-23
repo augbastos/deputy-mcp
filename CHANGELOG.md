@@ -6,6 +6,8 @@ All notable changes to Deputy MCP. The format follows
 
 ## [Unreleased]
 
+## [0.5.0] — 2026-12-23
+
 Found by an audit of the whole project, then by running it against a live install with a
 manager's API token. What that run left out is listed in the [roadmap](ROADMAP.md) and is
 covered by automated tests only.

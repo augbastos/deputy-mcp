@@ -164,13 +164,14 @@ The Security workflow repeats CodeQL and the secret scan weekly.
 
 ## Releases
 
-Pushing a `v*` tag runs the release workflow (`.github/workflows/release.yml`). Release
-notes are in the [changelog](CHANGELOG.md).
+Pushing a `v*` tag runs the release workflow (`.github/workflows/release.yml`), which
+publishes only a commit whose CI passed on `main`. Release notes are in the
+[changelog](CHANGELOG.md).
 
 ## Status
 
 As of 0.4.x, the read tools, OAuth sign-in, manager tools and actions had been run against
-a real Deputy install. Most of the unreleased changes were run against one in December
+a real Deputy install. Most of the 0.5.0 changes were run against one in December
 2026, with a manager's access; the [roadmap](ROADMAP.md) lists what is covered by automated
 tests only. Not affiliated with Deputy.
 

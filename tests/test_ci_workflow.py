@@ -21,6 +21,19 @@ NO_WINDOW = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
 
 
 class WorkflowTests(unittest.TestCase):
+    def test_release_publishes_only_after_ci_passed(self):
+        jobs = re.split(r"(?m)^  (?=\w+:\n)", (ROOT / ".github/workflows/release.yml").read_text())
+        needs = {
+            j.split(":")[0]: re.search(r"^    needs: (\w+)$", j, re.M)
+            for j in jobs
+            if "steps:" in j
+        }
+        self.assertEqual({"build", "pypi", "registry", "mcpb"}, set(needs))
+        self.assertEqual(["build"], [name for name, need in needs.items() if need is None])
+        build = next(j for j in jobs if j.startswith("build:"))
+        gate = 'gh run list --workflow ci.yml --commit "$(git rev-parse HEAD)" --branch main'
+        self.assertLess(build.index(gate), build.index("uv build"))
+
     def test_workflow_contract(self):
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()
         self.assertTrue(workflow.startswith("name: CI\n"))
