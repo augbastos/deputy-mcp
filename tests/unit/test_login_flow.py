@@ -71,7 +71,9 @@ def _callback_firer(
         state = state_override if state_override is not None else query["state"][0]
         callback = f"{redirect_uri}?{urlencode({'code': 'fake-auth-code', 'state': state})}"
         callback = callback.replace("localhost", host, 1)
-        with urllib.request.urlopen(callback, timeout=5) as response:  # loopback callback
+        # A proxy exception for "localhost" does not cover 127.0.0.1, so use no proxy.
+        direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with direct.open(callback, timeout=5) as response:  # loopback callback
             response.read()
         return True
 
