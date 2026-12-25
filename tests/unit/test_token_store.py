@@ -312,6 +312,18 @@ async def test_logout_while_the_server_runs_is_not_undone() -> None:
     assert KeyringTokenStore(account=_ACCOUNT).load() is None
 
 
+async def test_after_a_logout_no_waiting_request_uses_the_old_token() -> None:
+    async with DeputyClient(_oauth_config()) as client:
+        client._http.apply_tokens(_tokens(expires=_PAST))
+        with respx.mock(assert_all_called=False) as router:
+            roster = router.get(_ROSTER_URL).mock(return_value=httpx.Response(401))
+            answers = await asyncio.gather(
+                *(client.get_my_roster(*_WINDOW) for _ in range(3)), return_exceptions=True
+            )
+    assert [str(answer)[:23] for answer in answers] == ["Not signed in to Deputy"] * 3
+    assert roster.call_count == 0
+
+
 async def test_concurrent_requests_share_a_single_refresh() -> None:
     KeyringTokenStore(account=_ACCOUNT).save(
         _tokens(access="old-acc", refresh="old-ref", expires=_PAST)

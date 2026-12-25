@@ -272,9 +272,10 @@ class DeputyHTTP:
 
         async with self._refresh_lock:
             current = self._oauth_tokens
-            if current is None or current.access_token != stale_access_token:
-                # Not OAuth, or a concurrent refresh already replaced the token.
-                return
+            if current is None:
+                raise _not_signed_in()  # a concurrent request found the store empty
+            if current.access_token != stale_access_token:
+                return  # a concurrent refresh already replaced the token
             if self._token_store is not None:
                 stored = await asyncio.to_thread(self._token_store.load)
                 if stored is None:
