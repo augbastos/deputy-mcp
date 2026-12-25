@@ -87,7 +87,7 @@
     "oauth_client_id": {
       "type": "string",
       "title": "OAuth client ID",
-      "description": "Personal Deputy OAuth app ID; run deputy-mcp login first.",
+      "description": "Personal Deputy OAuth app ID; once set, ask Claude to sign you in.",
       "required": false,
       "sensitive": false
     },

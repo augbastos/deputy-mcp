@@ -78,6 +78,7 @@ Setup and command line:
 - The help shown when nothing is configured lost a word to the secret filter.
 - `DEPUTY_BASE_URL` can be pasted from the browser, page path included.
 - A `DEPUTY_ENV_FILE` that is not UTF-8 is a clear error.
+- An API token copied with a line break is refused. The error used to show its second half.
 - Redirected output on Windows no longer crashes on names its code page lacks.
 - `roster --area` without `--team` is refused; the filter was ignored.
 - `--team`, `who` and `next --employee` show area names when Deputy sends them.

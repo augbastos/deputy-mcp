@@ -89,7 +89,7 @@ set `startup_timeout_sec = 60` under `[mcp_servers.deputy]` in `~/.codex/config.
 
 Download the `.mcpb` bundle from the [Releases page](https://github.com/augbastos/deputy-mcp/releases)
 and drag it onto Settings → Extensions (double-clicking may not open it on Windows). Fill
-in one access mode under Configure, then ask Claude to sign you in.
+in one access mode under Configure. With OAuth, then ask Claude to sign you in.
 
 Other MCP clients and Docker: see [other ways to install](docs/DESIGN.md#other-ways-to-install).
 All settings are listed in [`.env.example`](.env.example).
