@@ -39,7 +39,7 @@ class FakeClient:
     upcoming_shifts_only = False
     ended_shift_missing = False
 
-    def may_miss_ended_shift(self, _start: Any, _rosters: Any) -> bool:
+    def may_miss_ended_shift(self, _start: Any) -> bool:
         return self.ended_shift_missing
 
     def __init__(self, **values: Any) -> None:

@@ -249,7 +249,7 @@ async def _cmd_roster(client: DeputyClient, args: argparse.Namespace) -> None:
                 "are missing.",
                 file=sys.stderr,
             )
-        elif client.may_miss_ended_shift(start, rosters):
+        elif client.may_miss_ended_shift(start):
             print("Note: a shift that already ended today is not listed.", file=sys.stderr)
     if args.as_json:
         _emit_json(rosters)

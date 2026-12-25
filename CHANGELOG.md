@@ -60,7 +60,7 @@ Answers that were wrong or incomplete:
 - Employee lookup named an unrelated area as the person's location when the ids matched.
 - Areas and employees whose record has no active flag were shown as inactive.
 - One unreadable record is reported by field name, without the values it holds.
-- An empty answer about today says that a shift which already ended is not listed.
+- A roster that starts today says that a shift which already ended is not listed.
 - iCal mode: cancelled shifts are skipped, an event that names its timezone shows local
   times, one given in UTC falls on this machine's date, `webcal://` links work, and the
   prompts that need other tools are gone.
