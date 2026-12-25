@@ -41,6 +41,8 @@ class RosterEvent:
         location: The event ``LOCATION`` if present.
         uid: The event ``UID`` (stable id), or ``""``.
         all_day: True when the event was a ``VALUE=DATE`` (date-only) event.
+        day: The local calendar day the shift falls on. A time given in UTC (``...Z``) says
+            nothing about the workplace's clock, so it follows this machine's, like "today".
     """
 
     start: datetime
@@ -49,11 +51,7 @@ class RosterEvent:
     location: str | None
     uid: str
     all_day: bool
-
-    @property
-    def day(self) -> date:
-        """The local calendar day the shift falls on."""
-        return self.start.date()
+    day: date
 
 
 def _unfold(text: str) -> list[str]:
@@ -172,7 +170,8 @@ def _build_event(props: dict[str, tuple[str, dict[str, str]]]) -> RosterEvent | 
         return None
     try:
         start, all_day = _parse_dt(dtstart[0], dtstart[1])
-    except (ValueError, KeyError):
+        day = (start.astimezone() if dtstart[0].endswith("Z") else start).date()
+    except (ValueError, KeyError, OSError, OverflowError):  # the last two: a date out of range
         return None
     end: datetime | None = None
     dtend = props.get("DTEND")
@@ -187,7 +186,13 @@ def _build_event(props: dict[str, tuple[str, dict[str, str]]]) -> RosterEvent | 
     location = _unescape(props["LOCATION"][0]) if "LOCATION" in props else None
     uid = props["UID"][0] if "UID" in props else ""
     return RosterEvent(
-        start=start, end=end, title=title, location=location or None, uid=uid, all_day=all_day
+        start=start,
+        end=end,
+        title=title,
+        location=location or None,
+        uid=uid,
+        all_day=all_day,
+        day=day,
     )
 
 

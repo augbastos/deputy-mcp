@@ -249,17 +249,7 @@ class DeputyHTTP:
                 return  # a concurrent request loaded them first
             stored = await asyncio.to_thread(store.load)
             if stored is None:
-                raise DeputyAuthError(
-                    "Not signed in to Deputy: no OAuth token is stored. Call the "
-                    "deputy_login tool, or run 'deputy-mcp login' in a terminal.",
-                    hint=(
-                        "Register an app at https://once.deputy.com/my/oauth_clients "
-                        "(redirect http://localhost:8823/callback), set "
-                        "DEPUTY_OAUTH_CLIENT_ID and DEPUTY_OAUTH_CLIENT_SECRET, then run "
-                        "'deputy-mcp login'."
-                    ),
-                    status_code=None,
-                )
+                raise _not_signed_in()
             self.apply_tokens(stored)
 
     async def _refresh_tokens(self, stale_access_token: str) -> None:
@@ -272,9 +262,11 @@ class DeputyHTTP:
         Deputy rotates the refresh token on every refresh, so two *processes* sharing
         one store (the MCP server and a CLI call, or a fresh ``deputy-mcp login``) must
         not both spend the same refresh token. Before refreshing, the store is re-read:
-        a newer, unexpired token another process saved is adopted instead. On failure a
-        :class:`DeputyAuthError` is raised pointing the user at ``deputy-mcp login``;
-        no token or secret is ever included in the message.
+        a newer pair another process saved replaces ours, and is refreshed itself only if
+        it has expired too. An empty store means the user signed out, so nothing is
+        refreshed or written back. On failure a :class:`DeputyAuthError` is raised
+        pointing the user at ``deputy-mcp login``; no token or secret is ever included in
+        the message.
         """
         from deputy_mcp import oauth
 
@@ -285,14 +277,15 @@ class DeputyHTTP:
                 return
             if self._token_store is not None:
                 stored = await asyncio.to_thread(self._token_store.load)
-                if (
-                    stored is not None
-                    and stored.access_token != current.access_token
-                    and stored.base_url == current.base_url
-                    and not stored.is_expired()
-                ):
-                    self.apply_tokens(stored)
-                    return
+                if stored is None:
+                    self._oauth_tokens = None
+                    raise _not_signed_in()
+                # Older means a save of ours failed: the stored refresh token is spent.
+                if stored.base_url == current.base_url and stored.expires_at > current.expires_at:
+                    if not stored.is_expired():
+                        self.apply_tokens(stored)
+                        return
+                    current = stored
             client_id = (self._config.oauth_client_id or "").strip()
             if not client_id or self._config.oauth_client_secret is None:
                 raise DeputyAuthError(
@@ -423,6 +416,21 @@ class DeputyHTTP:
             while len(self._cache) >= self.MAX_CACHE_ENTRIES:
                 del self._cache[next(iter(self._cache))]
         self._cache[key] = (time.monotonic(), value)
+
+
+def _not_signed_in() -> DeputyAuthError:
+    """The error raised while the token store holds no sign-in."""
+    return DeputyAuthError(
+        "Not signed in to Deputy: no OAuth token is stored. Call the "
+        "deputy_login tool, or run 'deputy-mcp login' in a terminal.",
+        hint=(
+            "Register an app at https://once.deputy.com/my/oauth_clients "
+            "(redirect http://localhost:8823/callback), set "
+            "DEPUTY_OAUTH_CLIENT_ID and DEPUTY_OAUTH_CLIENT_SECRET, then run "
+            "'deputy-mcp login'."
+        ),
+        status_code=None,
+    )
 
 
 def _cache_key(

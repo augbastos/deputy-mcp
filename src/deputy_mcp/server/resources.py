@@ -48,7 +48,7 @@ async def _render_week(client: DeputyClient, offset_weeks: int, label: str) -> s
         return f"### {label}\n\nCould not load roster.\n{format_error(exc)}"
     title = f"{label} ({start.isoformat()} to {end.isoformat()})"
     return render_roster_list(
-        rosters, tz, tz_label, title=title, note=missing_past_note(client, start)
+        rosters, tz, tz_label, title=title, note=missing_past_note(client, start, rosters)
     )
 
 

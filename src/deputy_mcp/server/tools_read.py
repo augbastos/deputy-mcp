@@ -28,7 +28,7 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from pydantic import Field
 
-from deputy_mcp.client import DeputyClient, DeputyError
+from deputy_mcp.client import DeputyClient, DeputyError, Roster
 from deputy_mcp.client.whoami import (
     employee_id_from_whoami,
     whoami_calendar_url,
@@ -127,8 +127,13 @@ async def resolve_client_timezone(client: DeputyClient) -> tuple[tzinfo, str]:
     return resolve_timezone(company)
 
 
-def missing_past_note(client: DeputyClient, start: date) -> str | None:
-    """Say that past shifts are missing when Deputy hides them from this user."""
+def missing_past_note(client: DeputyClient, start: date, rosters: list[Roster]) -> str | None:
+    """Say that shifts are missing when Deputy leaves them out of the answer."""
+    if client.may_miss_ended_shift(start, rosters):
+        return (
+            "A shift that already ended today is not listed. For past work use "
+            "deputy_get_my_timesheets."
+        )
     if client.upcoming_shifts_only and start < today():
         return (
             "Deputy only returns upcoming shifts at your access level, so shifts before today "
@@ -317,7 +322,7 @@ def register(
             return render(
                 rosters,
                 lambda: render_roster_list(
-                    rosters, tz, label, title=title, note=missing_past_note(client, start)
+                    rosters, tz, label, title=title, note=missing_past_note(client, start, rosters)
                 ),
                 response_format,
             )

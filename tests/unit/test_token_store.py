@@ -11,6 +11,7 @@ import asyncio
 from datetime import date
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qs
 
 import httpx
 import keyring
@@ -158,6 +159,40 @@ def test_cli_logout_clears_the_keychain(
     assert "OS keychain" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("extra", [{}, {"DEPUTY_TIMEOUT": "30s"}])
+def test_cli_logout_needs_only_the_client_id(
+    extra: dict[str, str], monkeypatch: pytest.MonkeyPatch, memory_keyring: Any
+) -> None:
+    for name in ("DEPUTY_TOKEN_STORE", "DEPUTY_OAUTH_CLIENT_SECRET"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("DEPUTY_OAUTH_CLIENT_ID", "fake-client-id")
+    for name, value in extra.items():
+        monkeypatch.setenv(name, value)
+    KeyringTokenStore(account=_ACCOUNT).save(_tokens())
+    assert cli.main(["logout"]) == 0
+    assert memory_keyring.entries == {}
+
+
+def test_cli_logout_without_a_client_id_does_not_claim_there_is_nothing(
+    monkeypatch: pytest.MonkeyPatch, memory_keyring: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    for name in ("DEPUTY_TOKEN_STORE", "DEPUTY_OAUTH_CLIENT_ID", "DEPUTY_OAUTH_CLIENT_SECRET"):
+        monkeypatch.delenv(name, raising=False)
+    KeyringTokenStore(account=_ACCOUNT).save(_tokens())
+    assert cli.main(["logout"]) == 1
+    captured = capsys.readouterr()
+    assert "DEPUTY_OAUTH_CLIENT_ID is not set" in captured.err
+    assert "No Deputy token" not in captured.out
+    assert memory_keyring.entries
+
+
+def test_a_token_file_that_cannot_be_deleted_is_reported(tmp_path: Path) -> None:
+    folder = tmp_path / "token.json"
+    folder.mkdir()  # unlink refuses a folder on every platform
+    with pytest.raises(DeputyConfigError, match="Could not delete"):
+        FileTokenStore(folder).delete()
+
+
 # --------------------------------------------------------------------------- #
 # Migration from the pre-0.2.0 plaintext file
 # --------------------------------------------------------------------------- #
@@ -232,6 +267,49 @@ async def test_token_saved_by_another_process_is_adopted_instead_of_refreshing()
             await client.aclose()
     assert token.call_count == 0
     assert roster.calls.last.request.headers["authorization"] == "Bearer other-process-acc"
+
+
+async def _ask_with_expired_token(stored: OAuthTokens | None) -> tuple[list[str], bool]:
+    """Ask with an expired pair in memory and ``stored`` in the keychain by then.
+
+    Returns the refresh tokens spent and whether the request succeeded.
+    """
+    ours = _tokens(access="ours", refresh="our-ref", expires=_PAST)
+    store = KeyringTokenStore(account=_ACCOUNT)
+    async with DeputyClient(_oauth_config()) as client:
+        client._http.apply_tokens(ours)
+        if stored is not None:
+            store.save(stored)
+        with respx.mock(assert_all_called=False) as router:
+            router.get(_ROSTER_URL).mock(return_value=httpx.Response(200, json=[]))
+            token = router.post(oauth.refresh_url(_ORIGIN)).mock(
+                return_value=httpx.Response(200, json=_token_body("new-acc", "new-ref"))
+            )
+            try:
+                await client.get_my_roster(*_WINDOW)
+            except DeputyAuthError:
+                ok = False
+            else:
+                ok = True
+            bodies = [parse_qs(call.request.content.decode()) for call in token.calls]
+    return [body["refresh_token"][0] for body in bodies], ok
+
+
+async def test_a_newer_pair_that_expired_too_is_the_one_refreshed() -> None:
+    # Left idle for two days: another process rotated the pair since, and ours is spent.
+    newer = _tokens(access="theirs", refresh="their-ref", expires=_PAST + 86400)
+    assert await _ask_with_expired_token(newer) == (["their-ref"], True)
+
+
+async def test_an_older_stored_pair_is_not_spent_again() -> None:
+    # Saving our last rotation failed, so the store still holds the pair we already used.
+    older = _tokens(access="before", refresh="spent-ref", expires=_PAST - 86400)
+    assert await _ask_with_expired_token(older) == (["our-ref"], True)
+
+
+async def test_logout_while_the_server_runs_is_not_undone() -> None:
+    assert await _ask_with_expired_token(None) == ([], False)
+    assert KeyringTokenStore(account=_ACCOUNT).load() is None
 
 
 async def test_concurrent_requests_share_a_single_refresh() -> None:

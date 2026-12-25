@@ -12,6 +12,9 @@ hand-written VCALENDAR of fictional shifts (Alex Rivera). These tests prove the 
 
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
 from collections.abc import AsyncIterator
 from datetime import UTC, date, datetime
 from types import SimpleNamespace
@@ -289,6 +292,34 @@ async def test_a_cancelled_event_is_not_a_shift(source: IcalRosterSource) -> Non
     feed = FUTURE_FEED.replace("SUMMARY:", "STATUS:CANCELLED\r\nSUMMARY:")
     respx.get(FAKE_CAL_URL).mock(return_value=_cal(feed))
     assert await source.next() is None
+
+
+def test_a_shift_in_utc_falls_on_this_machine_s_date() -> None:
+    # 07:00 on Monday 28 December in Sydney is still Sunday in UTC. A child process, because
+    # Windows reads TZ only at start-up. A date the platform cannot convert is skipped.
+    feed = "BEGIN:VCALENDAR\r\n" + "".join(
+        f"BEGIN:VEVENT\r\nDTSTART{start}\r\nEND:VEVENT\r\n"
+        for start in (
+            ":20261227T200000Z",
+            ";TZID=Europe/Dublin:20261227T200000",
+            ":20261227T200000",
+            ";VALUE=DATE:20261227",
+            ":00010101T000000Z",
+        )
+    )
+    code = (
+        "import sys; from deputy_mcp.client.ical import parse_ical; "
+        "print(sorted(str(event.day) for event in parse_ical(sys.argv[1])))"
+    )
+    env = {**os.environ, "TZ": "XST-11"}
+    result = subprocess.run(
+        [sys.executable, "-c", code, feed], env=env, capture_output=True, text=True, check=True
+    )
+    assert result.stdout.strip() in {
+        "['2026-12-27', '2026-12-27', '2026-12-27', '2026-12-28']",
+        # Linux can convert the year 1; it stays a shift nobody asks about.
+        "['0001-01-01', '2026-12-27', '2026-12-27', '2026-12-27', '2026-12-28']",
+    }
 
 
 @respx.mock

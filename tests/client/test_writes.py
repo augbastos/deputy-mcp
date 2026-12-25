@@ -210,6 +210,9 @@ def test_parse_recurrence_monthly_bymonthday() -> None:
         "FREQ=WEEKLY;BYDAY=XX",  # invalid day token
         "FREQ=MONTHLY;BYMONTHDAY=40",  # out-of-range day
         "no-equals-token",  # malformed token
+        "FREQ=WEEKLY;BYDAY=MO;COUNT=4",  # an end we do not send would be a block without end
+        "FREQ=WEEKLY;BYDAY=MO;UNTIL=20270131T000000Z",
+        "FREQ=WEEKLY;BYDAYS=MO",  # a typo would silently drop the day
     ],
 )
 def test_parse_recurrence_malformed_rejected(repeat: str) -> None:
