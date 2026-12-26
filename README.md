@@ -89,7 +89,7 @@ set `startup_timeout_sec = 60` under `[mcp_servers.deputy]` in `~/.codex/config.
 
 Download the `.mcpb` bundle from the [Releases page](https://github.com/augbastos/deputy-mcp/releases)
 and drag it onto Settings → Extensions (double-clicking may not open it on Windows). Fill
-in one access mode under Configure, then ask Claude to sign you in.
+in one access mode under Configure. With OAuth, then ask Claude to sign you in.
 
 Other MCP clients and Docker: see [other ways to install](docs/DESIGN.md#other-ways-to-install).
 All settings are listed in [`.env.example`](.env.example).
@@ -164,13 +164,14 @@ The Security workflow repeats CodeQL and the secret scan weekly.
 
 ## Releases
 
-Pushing a `v*` tag runs the release workflow (`.github/workflows/release.yml`). Release
-notes are in the [changelog](CHANGELOG.md).
+Pushing a `v*` tag runs the release workflow (`.github/workflows/release.yml`), which
+publishes only a commit whose CI passed on `main`. Release notes are in the
+[changelog](CHANGELOG.md).
 
 ## Status
 
 As of 0.4.x, the read tools, OAuth sign-in, manager tools and actions had been run against
-a real Deputy install. Most of the unreleased changes were run against one in December
+a real Deputy install. Most of the 0.5.0 changes were run against one in December
 2026, with a manager's access; the [roadmap](ROADMAP.md) lists what is covered by automated
 tests only. Not affiliated with Deputy.
 

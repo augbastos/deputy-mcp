@@ -282,7 +282,7 @@ The self-service read paths (`/me`, `/my/roster`, `/my/timesheets`, `/my/colleag
 OAuth login and the employee-level permission degradation were validated in July 2026
 against a real Deputy install using an employee account. The manager-only reads and the
 write tools were exercised against a live install in October 2026, which produced the
-fixes in 0.4.0. The unreleased changes were run in December 2026 with a manager's API token:
+fixes in 0.4.0. The 0.5.0 changes were run in December 2026 with a manager's API token:
 the read tools, `doctor`, setting, listing and removing unavailability, clocking in, and a
 clock-out Deputy rejected as too short. What has not been run live, such as the OAuth refresh
 endpoint corrected in 0.2.0 to follow Deputy's documentation, is listed in

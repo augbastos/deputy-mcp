@@ -128,7 +128,12 @@ async def resolve_client_timezone(client: DeputyClient) -> tuple[tzinfo, str]:
 
 
 def missing_past_note(client: DeputyClient, start: date) -> str | None:
-    """Say that past shifts are missing when Deputy hides them from this user."""
+    """Say that shifts are missing when Deputy leaves them out of the answer."""
+    if client.may_miss_ended_shift(start):
+        return (
+            "A shift that already ended today is not listed. For past work use "
+            "deputy_get_my_timesheets."
+        )
     if client.upcoming_shifts_only and start < today():
         return (
             "Deputy only returns upcoming shifts at your access level, so shifts before today "

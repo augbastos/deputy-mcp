@@ -249,6 +249,8 @@ async def _cmd_roster(client: DeputyClient, args: argparse.Namespace) -> None:
                 "are missing.",
                 file=sys.stderr,
             )
+        elif client.may_miss_ended_shift(start):
+            print("Note: a shift that already ended today is not listed.", file=sys.stderr)
     if args.as_json:
         _emit_json(rosters)
         return
@@ -396,8 +398,10 @@ def _cmd_logout() -> int:
     try:
         client_id = DeputyConfig.from_env().oauth_client_id
     except DeputyConfigError:
-        client_id = None
-    store = resolve_token_store(_token_store_path(), client_id)
+        # The client id alone names the keychain entry; the rest need not be valid.
+        client_id = (os.environ.get("DEPUTY_OAUTH_CLIENT_ID") or "").strip() or None
+    path = _token_store_path()
+    store = resolve_token_store(path, client_id)
     try:
         removed = store.delete()
     except DeputyError as exc:
@@ -405,6 +409,17 @@ def _cmd_logout() -> int:
         return 1
     if removed:
         print(f"Logged out — removed the Deputy token from {store.location}.")
+    elif path is None and client_id is None:
+        _fail(
+            DeputyConfigError(
+                "Cannot tell whether you are signed in: DEPUTY_OAUTH_CLIENT_ID is not set.",
+                hint=(
+                    "Each OAuth app has its own keychain entry. Set the DEPUTY_OAUTH_CLIENT_ID "
+                    "you signed in with, then run 'deputy-mcp logout' again."
+                ),
+            )
+        )
+        return 1
     else:
         print(f"No Deputy token to remove in {store.location}.")
     return 0

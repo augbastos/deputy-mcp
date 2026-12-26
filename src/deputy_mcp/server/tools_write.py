@@ -174,7 +174,9 @@ def register(mcp: FastMCP[Any], get_client: ClientProvider) -> None:
                 description=(
                     "Optional iCal RRULE for a recurring block, e.g. "
                     "'FREQ=WEEKLY;INTERVAL=1;BYDAY=MO' or 'FREQ=MONTHLY;BYMONTHDAY=6'. "
-                    "FREQ must be WEEKLY or MONTHLY. Omit for a one-off block."
+                    "FREQ must be WEEKLY or MONTHLY. The block repeats without an end (no "
+                    "COUNT or UNTIL): for a limited period, record each date separately. "
+                    "Omit for a one-off block."
                 ),
             ),
         ] = None,

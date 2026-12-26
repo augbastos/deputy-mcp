@@ -6,6 +6,8 @@ All notable changes to Deputy MCP. The format follows
 
 ## [Unreleased]
 
+## [0.5.0] — 2026-12-26
+
 Found by an audit of the whole project, then by running it against a live install with a
 manager's API token. What that run left out is listed in the [roadmap](ROADMAP.md) and is
 covered by automated tests only.
@@ -40,6 +42,8 @@ Actions:
   tested) says that you are off the clock and that Deputy may not have kept it.
 - `deputy_login` as another account now takes effect at once. The server kept answering as
   the previous person, and could clock that person in.
+- `deputy_set_unavailability` refuses `COUNT`, `UNTIL` and any other key it does not send.
+  They were dropped, and the block repeated without an end.
 
 Answers that were wrong or incomplete:
 
@@ -56,16 +60,25 @@ Answers that were wrong or incomplete:
 - Employee lookup named an unrelated area as the person's location when the ids matched.
 - Areas and employees whose record has no active flag were shown as inactive.
 - One unreadable record is reported by field name, without the values it holds.
-- iCal mode: cancelled shifts are skipped, a feed that names its timezone shows local
-  times, `webcal://` links work, and the prompts that need other tools are gone.
+- A roster that starts today says that a shift which already ended is not listed.
+- iCal mode: cancelled shifts are skipped, an event that names its timezone shows local
+  times, one given in UTC falls on this machine's date, `webcal://` links work, and the
+  prompts that need other tools are gone.
 
 Setup and command line:
 
 - Browser sign-in could hang when the browser opened a spare connection. The link is
   printed when no browser opens, and a second sign-in on a busy port is refused on Windows.
+- `deputy-mcp logout` was undone by a server left open, which stored the sign-in again. That
+  server now stops when its access token expires (up to a day), or when you close it.
+- `deputy-mcp logout` without the client id said there was nothing to remove while the
+  sign-in stayed in the keychain. It now asks for the client id.
+- Two programs sharing one sign-in: the one left idle for a day uses the token the other
+  stored instead of asking you to sign in again.
 - The help shown when nothing is configured lost a word to the secret filter.
 - `DEPUTY_BASE_URL` can be pasted from the browser, page path included.
 - A `DEPUTY_ENV_FILE` that is not UTF-8 is a clear error.
+- An API token copied with a line break is refused. The error used to show its second half.
 - Redirected output on Windows no longer crashes on names its code page lacks.
 - `roster --area` without `--team` is refused; the filter was ignored.
 - `--team`, `who` and `next --employee` show area names when Deputy sends them.

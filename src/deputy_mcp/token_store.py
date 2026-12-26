@@ -208,8 +208,13 @@ class FileTokenStore:
     def delete(self) -> bool:
         try:
             self._path.unlink()
-        except OSError:
+        except FileNotFoundError:
             return False
+        except OSError as exc:
+            raise DeputyConfigError(
+                f"Could not delete the token file {self._path} ({type(exc).__name__}).",
+                hint="The sign-in is still in that file: delete it by hand to sign out.",
+            ) from exc
         return True
 
     def __repr__(self) -> str:
@@ -270,7 +275,11 @@ class KeyringTokenStore:
         if stored is None or legacy.expires_at > stored.expires_at:
             self.save(legacy)
             stored = legacy
-        legacy_store.delete()
+        try:
+            legacy_store.delete()
+        except DeputyConfigError as exc:
+            logger.warning("%s", exc.message)
+            return stored
         logger.warning(
             "Moved the OAuth token from the legacy plaintext file into the %s and "
             "deleted the file.",

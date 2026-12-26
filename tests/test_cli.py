@@ -37,6 +37,10 @@ class FakeClient:
     """A stand-in for ``DeputyClient`` returning canned models (or raising)."""
 
     upcoming_shifts_only = False
+    ended_shift_missing = False
+
+    def may_miss_ended_shift(self, _start: Any) -> bool:
+        return self.ended_shift_missing
 
     def __init__(self, **values: Any) -> None:
         self._values = values
@@ -373,3 +377,15 @@ def test_roster_says_when_deputy_hides_past_shifts(
     captured = capsys.readouterr()
     assert json.loads(captured.out) == []
     assert "earlier ones are missing" in captured.err
+
+
+def test_roster_says_when_a_shift_that_ended_today_is_missing(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake = FakeClient(rosters=[])
+    fake.ended_shift_missing = True
+    _install(monkeypatch, fake)
+    assert cli.main(["roster", "--json"]) == 0
+    captured = capsys.readouterr()
+    assert json.loads(captured.out) == []
+    assert "already ended today" in captured.err

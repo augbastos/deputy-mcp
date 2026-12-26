@@ -199,6 +199,14 @@ class DeputyClient(ReadsMixin, WritesMixin):
             return [_roster_from_event(event) for event in events]
         return await super().get_my_roster(start, end)
 
+    def may_miss_ended_shift(self, start: date) -> bool:
+        """Whether an own roster read from ``start`` may lack a shift that ended today.
+
+        A range that starts today is answered by ``/my/roster``, which drops a shift once
+        it ends. An earlier start reads the history, and the calendar feed keeps the day.
+        """
+        return self.mode == "api" and start == date.today()
+
     async def next_shift(self, employee_id: int | None = None) -> Roster | None:
         """Return the next upcoming shift for an employee (self if ``employee_id`` is None).
 

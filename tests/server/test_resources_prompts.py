@@ -140,6 +140,24 @@ async def test_employee_is_told_that_past_shifts_are_not_available(
     assert note not in upcoming
 
 
+async def test_a_roster_from_today_says_that_an_ended_shift_is_not_listed(
+    deputy_api: respx.MockRouter, make_roster: Any
+) -> None:
+    # An evening shift is listed; the morning one of the same day is already gone.
+    today = date.today()
+    shifts = [make_roster(Date=f"{today}T00:00:00+00:00")]
+    deputy_api.get("/me").mock(return_value=httpx.Response(403))  # the timezone lookup
+    deputy_api.post(path__regex=r"/QUERY$").mock(return_value=httpx.Response(403))
+    deputy_api.get("/my/roster").mock(return_value=httpx.Response(200, json=shifts))
+    async with Client(create_server()) as client:
+        from_today = tool_text(await client.call_tool("deputy_get_my_roster", {}))
+        ahead = {"start_date": str(today + timedelta(days=1))}
+        tomorrow = tool_text(await client.call_tool("deputy_get_my_roster", ahead))
+    note = "already ended today is not listed"
+    assert note in from_today
+    assert note not in tomorrow
+
+
 def test_default_dates_follow_the_calendar_of_the_machine(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

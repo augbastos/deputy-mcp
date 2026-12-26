@@ -190,6 +190,15 @@ def test_token_absent_from_repr_and_str() -> None:
     assert cfg.token() == TEST_TOKEN
 
 
+@pytest.mark.parametrize("token", ["first-half\nsecond-half", "first-half second-half", "café"])
+def test_a_token_no_header_can_carry_is_refused_without_showing_it(token: str) -> None:
+    with pytest.raises(DeputyConfigError) as excinfo:
+        DeputyConfig.from_env(_base_env(DEPUTY_API_TOKEN=token))
+    text = f"{excinfo.value} {excinfo.value.hint}"
+    assert "DEPUTY_API_TOKEN" in text
+    assert "half" not in text and "café" not in text
+
+
 def test_config_error_message_never_leaks_token() -> None:
     # A validation failure must not echo the secret in its hint.
     with pytest.raises(DeputyConfigError) as exc:

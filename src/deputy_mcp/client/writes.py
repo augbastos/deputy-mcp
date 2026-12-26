@@ -57,6 +57,7 @@ _UNAVAILABILITY_LOOKAHEAD = timedelta(days=366)
 
 #: Valid RRULE BYDAY day tokens.
 _RRULE_DAYS = frozenset({"MO", "TU", "WE", "TH", "FR", "SA", "SU"})
+_RRULE_KEYS = frozenset({"FREQ", "INTERVAL", "BYDAY", "BYMONTHDAY"})
 
 
 class WritesMixin:
@@ -532,7 +533,7 @@ def _parse_recurrence(repeat: str) -> dict[str, Any]:
     """Parse an iCal RRULE-style string into Deputy's ``recurrence`` object.
 
     Accepts ``KEY=VALUE`` pairs separated by ``;`` (case-insensitive keys), e.g.
-    ``"FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE"``. Supported keys: ``FREQ`` (required,
+    ``"FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE"``. The only keys: ``FREQ`` (required,
     ``WEEKLY``/``MONTHLY``), ``INTERVAL`` (positive int, default 1), ``BYDAY``
     (comma-separated MO..SU), ``BYMONTHDAY`` (int). Raises :class:`DeputyError` on any
     malformed input so the failure is actionable rather than a silent bad payload.
@@ -549,6 +550,16 @@ def _parse_recurrence(repeat: str) -> dict[str, Any]:
             )
         key, value = token.split("=", 1)
         fields[key.strip().upper()] = value.strip()
+
+    unsupported = sorted(fields.keys() - _RRULE_KEYS)
+    if unsupported:
+        raise DeputyError(
+            f"Unsupported recurrence key(s): {', '.join(unsupported)}.",
+            hint=(
+                f"Use only {', '.join(sorted(_RRULE_KEYS))}. A repeating block cannot be given "
+                "an end here: for a limited period, record each date as its own block."
+            ),
+        )
 
     freq = fields.get("FREQ", "").upper()
     if freq not in _RRULE_FREQS:

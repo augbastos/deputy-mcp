@@ -297,6 +297,13 @@ class DeputyConfig(BaseModel):
         env = _drop_unresolved_placeholders(_with_env_file(env, allow_cwd_default=environ is None))
 
         token = (env.get("DEPUTY_API_TOKEN") or "").strip()
+        # A header cannot carry anything else, and the HTTP library quotes a bad one whole.
+        if not all("!" <= char <= "~" for char in token):
+            raise DeputyConfigError(
+                "DEPUTY_API_TOKEN contains a space, a line break or another character that a "
+                "token cannot have.",
+                hint="Copy the token from Deputy again, on one line.",
+            )
         calendar_url = (env.get("DEPUTY_CALENDAR_URL") or "").strip()
         # Calendar apps use webcal:// for the same link; it is plain HTTPS underneath.
         if calendar_url.lower().startswith("webcal://"):
