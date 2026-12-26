@@ -146,7 +146,8 @@ required check passes.
 Required checks are `Safety` and `CI passed` in the `CI` workflow. `Safety` checks
 PR commits and critical paths using the base revision policy. `CI passed` requires
 every CI job to succeed; only `Safety` may be skipped outside pull requests. A change to
-the checks themselves waits in `Owner approval` for the maintainer's approval.
+the checks themselves waits in `Owner approval` for the maintainer's approval; that job
+is skipped for any other change.
 
 Before opening a pull request:
 

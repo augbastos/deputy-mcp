@@ -300,10 +300,10 @@ jobs:
       - name: Scan every commit
         run: ./gitleaks git --redact --no-banner --exit-code 1 .
 
-  # Keep the next two jobs last: Safety compares them, so a change here cannot remove its own approval.
   owner-approval:
     name: Owner approval
     # Safety leaves this change to the owner. Once every other job has passed, it waits for the approval.
+    # Safety also compares this job, itself and "CI passed" with the base: a change cannot remove its own approval.
     needs: [safety, lint, typecheck, test, package, audit, container, codeql, gitleaks]
     if: needs.safety.outputs.needs_owner == 'true'
     runs-on: ubuntu-latest

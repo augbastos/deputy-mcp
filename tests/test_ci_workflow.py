@@ -142,6 +142,19 @@ class WorkflowTests(unittest.TestCase):
                 needs = json.dumps({"safety": {"result": safety}, "test": {"result": tests}})
                 commands.append(f"EVENT_NAME='{event}' NEEDS_JSON='{needs}' gate >/dev/null 2>&1")
                 commands.append(f'[ "$?" -eq {0 if expected else 1} ] || exit 99')
+        for needs_owner, approval in itertools.product(
+            ("true", "false"), ("success", "failure", "skipped", "cancelled")
+        ):
+            expected = approval == "success" or (approval == "skipped" and needs_owner == "false")
+            needs = json.dumps(
+                {
+                    "safety": {"result": "success", "outputs": {"needs_owner": needs_owner}},
+                    "test": {"result": "success"},
+                    "owner-approval": {"result": approval},
+                }
+            )
+            commands.append(f"EVENT_NAME='pull_request' NEEDS_JSON='{needs}' gate >/dev/null 2>&1")
+            commands.append(f'[ "$?" -eq {0 if expected else 1} ] || exit 99')
         result = subprocess.run(
             [BASH, "-c", "\n".join(commands)],
             cwd=ROOT,

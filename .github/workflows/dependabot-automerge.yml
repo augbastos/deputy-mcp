@@ -7,20 +7,22 @@ permissions:
   pull-requests: write
 jobs:
   arm:
-    if: github.event.pull_request.user.login == 'dependabot[bot]' && github.actor == 'dependabot[bot]'
+    if: github.event.pull_request.user.login == 'dependabot[bot]'
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
       - id: meta
+        if: github.actor == 'dependabot[bot]'
         uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
-      - if: steps.meta.outputs.update-type != 'version-update:semver-major'
-        run: |
+      - run: |
           files=$(gh pr diff "$PR_URL" --name-only)
-          if ! grep -Fxq .github/workflows/ci.yml <<< "$files"; then
+          armed=$(gh pr view "$PR_URL" --json autoMergeRequest --jq .autoMergeRequest)
+          if [ "$UPDATE" = version-update:semver-major ] || grep -Fxq .github/workflows/ci.yml <<< "$files"; then
+            [ -z "$armed" ] || gh pr merge --disable-auto "$PR_URL"
+          elif [ "$GITHUB_ACTOR" = 'dependabot[bot]' ]; then
             gh pr merge --auto --squash "$PR_URL"
-          elif [ "$(gh pr view "$PR_URL" --json autoMergeRequest --jq .autoMergeRequest)" != '' ]; then
-            gh pr merge --disable-auto "$PR_URL"
           fi
         env:
+          UPDATE: ${{ steps.meta.outputs.update-type }}
           PR_URL: ${{ github.event.pull_request.html_url }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

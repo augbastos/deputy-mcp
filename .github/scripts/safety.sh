@@ -30,8 +30,8 @@ pins() { git show "$1:$2" | sed -nE 's~^ *(- )?uses: ([^/ ]+/[^/@ ]+)(/[^@ ]*)?@
 # A Dependabot pull request needs no owner when it only moves pinned actions, in place, each to the commit of the same
 # or a later version tag in the action's own repository. It does not merge by itself: another reviewer reads it first.
 official_pins() {
-  local file old new name was from sha to
-  [ "$(gh api "repos/$REPO/pulls/$PR" --jq .user.login)" = 'dependabot[bot]' ] || return 1
+  local file old new name was from sha to refs
+  [ "$author" = 'dependabot[bot]' ] || return 1
   while IFS= read -r file; do
     [[ $file =~ ^\.github/workflows/[A-Za-z0-9_-]+\.yml$ ]] || return 1
     old=$(unpinned "$base" "$file") && new=$(unpinned "$HEAD_SHA" "$file") && [ "$old" = "$new" ] || return 1
@@ -39,19 +39,24 @@ official_pins() {
       [ "$was $from" != "$sha $to" ] || continue
       [ "$(printf '%s\n' "$from" "$to" | sort -V | tail -n1)" = "$to" ] || return 1
       # An annotated tag lists its commit last, as "^{}".
-      [ "$(git ls-remote "https://github.com/$name" "refs/tags/$to" "refs/tags/$to^{}" | tail -n1 | cut -f1)" = "$sha" ] || return 1
+      refs=$(git ls-remote "https://github.com/$name" "refs/tags/$to" "refs/tags/$to^{}") ||
+        { echo "::error::could not read the tags of $name"; exit 1; }
+      [ "$(tail -n1 <<< "$refs" | cut -f1)" = "$sha" ] || return 1
     done < <(paste -d' ' <(pins "$base" "$file") <(pins "$HEAD_SHA" "$file"))
   done <<< "$files"
 }
 
-# What makes the approval happen in ci.yml: the "safety" job, "owner-approval" and all that follows it. The other jobs in
-# `needs` and the action versions may change.
+# The jobs of ci.yml that make the approval happen, without comments and action versions. Other jobs may be added, renamed
+# or removed, so of a `needs` list only these two names count.
 approval() {
-  unpinned "$1" .github/workflows/ci.yml |
-    sed -nE '/^  safety:$/,/^  [a-z-]+:$/{/^  [a-z-]+:$/!p}; /^  owner-approval:$/,$p' |
-    sed -E 's/^    needs: \[safety, .*owner-approval\]$/needs both/; s/^    needs: \[safety[],].*/needs safety/'
+  unpinned "$1" .github/workflows/ci.yml | awk '
+    /^ *(#|$)/ { next }
+    /^ ? ?[^ ]/ { keep = /^  (safety|owner-approval|ci-passed):/ }
+    keep && /^    needs: \[.*\]$/ { print "needs", /[[ ]safety[],]/, /[[ ]owner-approval[],]/; next }
+    keep'
 }
 
+author=$(gh api "repos/$REPO/pulls/$PR" --jq .user.login)
 files=$(gh api --paginate "repos/$REPO/pulls/$PR/files?per_page=100" --jq '.[] | .filename, (.previous_filename // empty)')
 # An absent optional list is allowed; API failures must still fail the check.
 entries=$(gh api "repos/$REPO/contents/.github?ref=$BASE" --jq '.[].name')
@@ -81,13 +86,14 @@ elif official_pins; then
   owner=0
 else
   # The "Owner approval" job waits in the owner-approval environment. Fail here if that wait would not happen.
-  guards=$(gh api "repos/$REPO/environments/owner-approval" --jq '.protection_rules[].type') || guards=''
+  guards=$(gh api "repos/$REPO/environments/owner-approval" --jq '.protection_rules[].type') ||
+    { echo '::error::needs owner: the owner-approval environment could not be read'; exit 1; }
   if ! grep -Fxq required_reviewers <<< "$guards"; then
     echo '::error::needs owner: the owner-approval environment has no required reviewer'
     exit 1
   fi
   if [ "$(approval "$base")" != "$(approval "$HEAD_SHA")" ]; then
-    echo '::error::needs owner: this changes how the approval itself works in ci.yml, so nothing would wait for it'
+    echo '::error::needs owner: ci.yml changes how the approval works (safety, owner-approval or ci-passed, beyond the names in needs)'
     exit 1
   fi
 fi
