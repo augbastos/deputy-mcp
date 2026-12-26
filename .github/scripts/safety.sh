@@ -52,7 +52,7 @@ approval() {
   unpinned "$1" .github/workflows/ci.yml | awk '
     /^ *(#|$)/ { next }
     /^ ? ?[^ ]/ { keep = /^  (safety|owner-approval|ci-passed):/ }
-    keep && /^    needs: \[[^]#]*\]$/ { print "needs", /[[ ]safety[],]/, /[[ ]owner-approval[],]/; next }
+    keep && /^    needs: \[[^]#]*\]$/ { print "needs", /[[ ,]safety[],]/, /[[ ,]owner-approval[],]/; next }
     keep'
 }
 
