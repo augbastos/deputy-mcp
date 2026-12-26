@@ -26,8 +26,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     permissions:
+      actions: read # the owner-approval environment's rules
       contents: read
       pull-requests: read
+    outputs:
+      needs_owner: ${{ steps.policy.outputs.needs_owner }}
     steps:
       - name: Checkout safety policy from the base revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -57,6 +60,7 @@ jobs:
           persist-credentials: false
 
       - name: Check secrets and critical effects
+        id: policy
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -296,9 +300,23 @@ jobs:
       - name: Scan every commit
         run: ./gitleaks git --redact --no-banner --exit-code 1 .
 
+  # Keep the next two jobs last: Safety compares them, so a change here cannot remove its own approval.
+  owner-approval:
+    name: Owner approval
+    # Safety leaves this change to the owner. Once every other job has passed, it waits for the approval.
+    needs: [safety, lint, typecheck, test, package, audit, container, codeql, gitleaks]
+    if: needs.safety.outputs.needs_owner == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    environment:
+      name: owner-approval
+      deployment: false
+    steps:
+      - run: echo 'Approved by the owner.'
+
   ci-passed:
     name: CI passed
-    needs: [safety, lint, typecheck, test, package, audit, container, codeql, gitleaks]
+    needs: [safety, lint, typecheck, test, package, audit, container, codeql, gitleaks, owner-approval]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 1
@@ -309,6 +327,7 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
         run: |
           jq -e --arg event "$EVENT_NAME" '
-            to_entries | all(.value.result == "success" or
-              (.key == "safety" and .value.result == "skipped" and $event == "push"))
+            . as $needs | to_entries | all(.value.result == "success" or
+              (.key == "safety" and .value.result == "skipped" and $event == "push") or
+              (.key == "owner-approval" and .value.result == "skipped" and $needs.safety.outputs.needs_owner != "true"))
           ' <<< "$NEEDS_JSON"
